@@ -1,0 +1,109 @@
+# Heltec Wireless Paper Agent Display
+
+A small, local-first notification and to-do display for the **Heltec Wireless Paper V1.1** shown in the supplied board photos. A local coding agent runs `paperctl` on the computer; the command saves the update locally, renders a 250 × 122 monochrome image, and sends it to the board over Wi-Fi. The onboard LoRa transceiver is disabled and unused.
+
+This package contains two parts:
+
+- `firmware/`: custom Wi-Fi display/API firmware, based on the MIT-licensed [Wireless Paper API](https://github.com/ra-yavuz/wireless-paper-api). It includes a browser interface, HTTP bitmap/text API, display job handling, and revision-specific panel drivers. The SX1262 is held in reset; RadioLib, radio routes, and sender commands are removed. It replaces the existing board firmware when flashed; it is not the Heltec factory firmware or TRMNL firmware.
+- `host/`: the local `paperctl` companion and Paper Studio. It stores tasks and notifications in SQLite, includes a layered visual editor with 94 bitmap icons and image import, creates a live monochrome preview, uploads frames, and exposes design tools through a local MCP server that returns the image preview with each edit.
+
+**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer using Linux containers with host networking enabled, and a Heltec Wireless Paper V1.1 board. The `paper12` and `tracker` firmware environments compile, but they are not supported release targets until they have been checked on their corresponding physical boards. The host app currently depends on a Windows loopback relay and is not supported on Linux or macOS.
+
+## How it works
+
+The coding agent calls a local CLI command. The command updates the computer's SQLite state, chooses the highest-priority active notification or the to-do list, renders a bitmap, and posts that bitmap to the board's HTTP API. The e-paper image remains visible without power. There is no cloud service, inbound listener on the computer, Home Assistant dependency, or always-running host daemon.
+
+The V1.1 environment is selected by default (`PAPER_REVISION=11`). On first boot the firmware creates a random 256-bit API token and a separate random 80-bit setup access point password, stores both on the board, and prints them to USB serial. The setup password is also shown on the e-ink display when provisioning mode is active.
+
+## One-time board setup
+
+The board needs one USB flash to install the custom Wi-Fi firmware. The package does not include Wi-Fi credentials or a prebuilt binary.
+
+1. Install Python 3.10+ and use a USB data cable. From PowerShell, enter the `firmware` folder and install PlatformIO:
+
+   ```powershell
+   cd firmware
+   py -3 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+2. Confirm the screen revision before flashing. This release supports the Wireless Paper V1.1 panel and uses the `paper` environment. `paper12` is compile-only for V1.1.1/V1.2 and is not a supported flash target in this release. The board maker documents the panel change for these revisions ([revision notes](https://docs.heltec.org/en/node/esp32/wireless_paper/hardware_update_log.html)).
+
+3. Connect a V1.1 board by USB-C, find its serial port in Device Manager, and build/upload the supported environment. Replace `COM3` with the actual port:
+
+   ```powershell
+   .\.venv\Scripts\pio.exe run -e paper
+   .\.venv\Scripts\pio.exe run -e paper -t upload --upload-port COM3
+   ```
+
+4. After upload, read the API token and setup access point password from USB serial:
+
+   ```powershell
+   .\.venv\Scripts\pio.exe device monitor --port COM3 --baud 115200
+   ```
+
+   Store the API token privately; it grants control of the board. The access point password is also printed there. Press Ctrl+C to leave the monitor.
+
+5. If no Wi-Fi network is saved, join the board's `WirelessPaper-<suffix>` access point and open `http://192.168.4.1/`. The e-ink display shows the setup network name, its password, and the URL. The small setup page scans nearby networks and accepts the selected network's password. The ESP32 stores the Wi-Fi SSID and password in Preferences NVS, then restarts and tries to join that network. If there is no saved network, or it cannot connect at startup, the setup access point opens again. The Wi-Fi password is not logged or returned by the API.
+
+6. On a successful connection, read the board's IP from USB serial or find it in the router's connected-device list. The firmware also provides `http://wireless-paper-<suffix>.local/` on networks that support mDNS. Reserve a DHCP address if you want the agent's saved URL to stay stable.
+
+The API requires a bearer token. The setup access point also requires its WPA2 password. API traffic still uses HTTP, so use a trusted Wi-Fi network and do not forward the board's port to the internet. Additional hardware and firmware setup details are in [`firmware/README.md`](firmware/README.md).
+
+## Install the computer side
+
+On Windows, extract the archive and double-click `Install.cmd`. It installs Docker Desktop through winget if needed, copies the host app under `%LOCALAPPDATA%\Programs\Heltec Paper Agent`, builds and starts Paper Studio in Docker, chooses available loopback ports, creates Start Menu shortcuts, and writes an MCP client configuration example. Windows may ask for permission while installing Docker Desktop.
+
+Docker Desktop 4.34 or newer must have host networking enabled in **Settings > Resources > Network**. The app binds Paper Studio to `127.0.0.1` and uses a small Windows relay bound to `127.0.0.1` for the board's HTTP API. The relay forwards only `/api/status` and `/api/frame` to the configured board URL; it does not open a LAN listener or store the API token. `configure-board.ps1 -Url http://BOARD-IP` updates the relay target and saves the token in the Docker data volume.
+
+Paper Studio opens at `http://127.0.0.1:PORT/`. App configuration, design files, and SQLite data persist in the named Docker volume `heltec-wireless-paper-agent-data`. The tray-free relay starts when Paper Studio, `paperctl.cmd`, or the MCP server starts; `stop-paper-agent.cmd` stops the Studio container and relay.
+
+To connect a board, run `configure-board.ps1 -Url http://BOARD-IP`; it prompts for the USB-serial API token without echoing it. Use `paperctl.cmd status` to check the connection. This release does not support a Linux or macOS host: the Docker Compose setup relies on Docker Desktop host networking and the Windows loopback relay.
+
+## Visual screen design
+
+Run the computer-side editor after installation:
+
+~~~powershell
+.\start-paper-studio.cmd
+~~~
+
+The preview updates as text, shapes, icons, and bitmaps are edited. The display is only refreshed when **Upload to display** is selected. Paper Studio can open/export design JSON and PNG previews, export a one-bit PBM, and load the board's current frame as a bitmap layer.
+
+## Everyday use by a coding agent
+
+Connect the local MCP server to the coding agent for visual edits. Each text, shape, icon, bitmap, update, and removal tool returns the new image preview in the same response. The MCP client starts a one-shot Docker container over stdio, sharing the same persistent design volume as Paper Studio. Design edits stay local until the agent calls `paper_upload_design`.
+
+Use the machine-specific `mcp-server-config.json` generated by `Install.cmd` and copy its `heltec-paper` entry into the coding agent's MCP settings. The generated launcher starts the Windows loopback relay before starting MCP; do not replace it with a direct `docker compose run` command.
+
+For notifications and to-dos, or when MCP is unavailable, use the included paperctl.cmd wrapper:
+
+~~~powershell
+.\paperctl.cmd --json notify --title "Review needed" --body "Please choose option A or B." --priority high
+.\paperctl.cmd --json todo add "Review the updated schematic"
+.\paperctl.cmd --json todo list
+.\paperctl.cmd --json todo done 1
+.\paperctl.cmd --json dismiss
+.\paperctl.cmd --json sync
+~~~
+
+Notifications stay visible until dismissed by default. A network/display error does not discard the local update: the command returns a nonzero exit code with saved_locally: true, then paperctl.cmd sync retries the current state.
+
+For short setup guidance to place in a coding agent's local instructions, see host/AGENT_INSTRUCTIONS.md. The full command list is available with .\paperctl.cmd --help.
+
+## Current scope and limits
+
+- The computer is the source of truth for tasks and notification history; the board only receives rendered frames.
+- The board shows one view at a time: the highest-priority active notification, otherwise the open to-do list. Lower-priority notifications remain queued on the computer.
+- There is no timer process. If you set `--ttl`, the notification expires from the local queue at that time, but the display changes on the next `sync` or state-changing command.
+- Firmware startup draws a setup or connection banner. After a board restart, run `paperctl sync` to restore the current local dashboard.
+- LoRa is disabled: the SX1262 reset line is held low, the radio driver and endpoints are absent, and previous saved radio settings are ignored.
+- Paper Studio's host port is bound to loopback. The MCP server runs as a one-shot container launched by an MCP-capable coding agent. Neither exposes an inbound service to the network. There are no automatic Home Assistant feeds or background task collection.
+- Wi-Fi needs to remain available for an agent push. This custom firmware does not put the entire board into deep sleep.
+- The HTTP API is authenticated, but traffic is not end-to-end encrypted. Do not send sensitive content over an untrusted or shared network.
+
+## Source and licenses
+
+Original project files are covered by the root MIT license. The firmware and bundled bitmap icons retain their upstream licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The firmware is derived from the MIT-licensed [Wireless Paper API project by Ramazan Yavuz](https://github.com/ra-yavuz/wireless-paper-api), and the host companion also carries its MIT license in [`host/LICENSE`](host/LICENSE).
+
+The release history is in [`CHANGELOG.md`](CHANGELOG.md). To build a clean, versioned source archive, use `python tools/package_release.py`; see [`RELEASING.md`](RELEASING.md) for the public-release checklist and [`SECURITY.md`](SECURITY.md) for sensitive reports.

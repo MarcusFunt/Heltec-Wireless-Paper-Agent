@@ -1,0 +1,28 @@
+# Python
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Firmware and native build outputs
+.pio/
+.local/
+build/
+dist/
+*.bin
+*.elf
+*.map
+
+# Per-machine settings, secrets, and runtime state
+.env
+.env.*
+!**/.env.example
+mcp-server-config.json
+paper-agent-data/
+*.pid
+*.log
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db

@@ -1,0 +1,3 @@
+# PEP 517 build backend versions used by the Docker build and local package builds.
+setuptools==80.9.0
+wheel==0.45.1

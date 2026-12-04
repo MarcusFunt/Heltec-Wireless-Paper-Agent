@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heltec-paper-agent"
+version = "0.3.2"
+description = "A local CLI and visual design studio for the Heltec Wireless Paper"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["Pillow>=11,<14", "mcp>=1.28,<2"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marcus Funt" }]
+
+[project.scripts]
+paperctl = "paper_agent.cli:main"
+paperstudio = "paper_agent.studio:main"
+paper-agent-mcp = "paper_agent.mcp_server:main"
+
+[tool.setuptools]
+packages = ["paper_agent"]
+
+[tool.setuptools.package-data]
+paper_agent = ["static/*.html", "icons/*.json", "icons/*.txt", "icons/*.md"]

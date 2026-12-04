@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heltec Wireless Paper Agent</title>
+<meta name="description" content="Local Wi-Fi notification and to-do display for Heltec Wireless Paper.">
+<style>body{font:16px system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 18px;line-height:1.55;color:#20382b}a{color:#265745}code,pre{background:#f1f3ef;border-radius:4px}code{padding:2px 4px}pre{padding:14px;overflow:auto}.notice{padding:12px;background:#f4f1e7;border-left:4px solid #b47718}</style>
+</head>
+<body>
+<h1>Heltec Wireless Paper Agent</h1>
+<p>A local companion for posting agent notifications and to-dos to a Heltec Wireless Paper over Wi-Fi. The computer stores the queue in SQLite; the board receives rendered monochrome frames.</p>
+<p class="notice"><strong>LoRa is disabled.</strong> The SX1262 is held in reset. This build has no radio driver, radio API, or sender commands; previous saved radio settings are ignored.</p>
+<h2>Get started</h2>
+<ol>
+<li>Build and flash the firmware for the board and screen revision. The default is Wireless Paper V1.1; select <code>paper12</code> for V1.1.1/V1.2.</li>
+<li>Read the generated API token from USB serial. The WPA2 setup-access-point password is printed over serial and shown on the e-ink display while provisioning.</li>
+<li>If no network is saved, join the setup access point and open <code>http://192.168.4.1/</code>. Choose a network and enter its password; the ESP32 stores the values in NVS and restarts.</li>
+<li>On later boots, the board tries its saved network first and opens the setup access point again if connection fails.</li>
+<li>Install the local companion with <code>python -m pip install -e host</code>, then configure <code>paperctl init --url http://BOARD-IP</code>.</li>
+</ol>
+<p>The board API uses bearer authentication over HTTP. Keep the host and board on trusted encrypted Wi-Fi; do not expose port 80 to the internet.</p>
+<p><a href="api.html">Display API reference</a> · <a href="../README.md">Project README</a> · <a href="../SECURITY.md">Security notes</a></p>
+<p>Firmware based on the MIT-licensed Wireless Paper API by Ramazan Yavuz; adapted for this local agent display.</p>
+</body>
+</html>

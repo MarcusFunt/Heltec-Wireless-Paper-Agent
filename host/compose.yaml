@@ -1,0 +1,58 @@
+name: heltec-wireless-paper-agent
+
+services:
+  studio:
+    image: heltec-paper-agent:0.3.2
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["paperstudio", "--host", "127.0.0.1", "--port", "${PAPER_STUDIO_PORT:-8765}", "--no-browser"]
+    network_mode: host
+    environment:
+      PAPER_AGENT_DOCKER: "1"
+      PAPER_AGENT_CONFIG_DIR: /data/config
+      PAPER_AGENT_DATA_DIR: /data/data
+      PAPER_STUDIO_PORT: "${PAPER_STUDIO_PORT:-8765}"
+      PAPER_AGENT_DEVICE_PROXY: "http://127.0.0.1:${PAPER_AGENT_PROXY_PORT:-19001}"
+    volumes:
+      - paper_agent_data:/data
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PAPER_STUDIO_PORT', '8765') + '/api/studio/revision', timeout=3).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  cli:
+    image: heltec-paper-agent:0.3.2
+    profiles: ["tools"]
+    entrypoint: ["paperctl"]
+    network_mode: host
+    environment:
+      PAPER_AGENT_CONFIG_DIR: /data/config
+      PAPER_AGENT_DATA_DIR: /data/data
+      PAPER_AGENT_DEVICE_PROXY: "http://127.0.0.1:${PAPER_AGENT_PROXY_PORT:-19001}"
+    volumes:
+      - paper_agent_data:/data
+
+  mcp:
+    image: heltec-paper-agent:0.3.2
+    profiles: ["mcp"]
+    entrypoint: ["paper-agent-mcp"]
+    network_mode: host
+    environment:
+      PAPER_AGENT_CONFIG_DIR: /data/config
+      PAPER_AGENT_DATA_DIR: /data/data
+      PAPER_AGENT_DEVICE_PROXY: "http://127.0.0.1:${PAPER_AGENT_PROXY_PORT:-19001}"
+    volumes:
+      - paper_agent_data:/data
+
+volumes:
+  paper_agent_data:
+    name: heltec-wireless-paper-agent-data

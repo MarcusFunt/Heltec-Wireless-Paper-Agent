@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireless Paper Agent API</title>
+<style>body{font:16px system-ui,sans-serif;max-width:850px;margin:36px auto;padding:0 18px;line-height:1.5;color:#20382b}a{color:#265745}table{border-collapse:collapse;width:100%;display:block;overflow:auto}td,th{padding:9px;border:1px solid #ccc;text-align:left}pre{padding:16px;background:#f1f3ef;white-space:pre-wrap;overflow-wrap:anywhere}code{font-size:14px;overflow-wrap:anywhere}.notice{padding:12px;background:#f4f1e7;border-left:4px solid #b47718}</style>
+</head>
+<body>
+<p><a href="index.html">← Project overview</a></p>
+<h1>Wireless Paper Agent API</h1>
+<p class="notice">LoRa is disabled in this firmware. The SX1262 is held in reset; no radio driver, radio endpoints, or sender are included.</p>
+<p>Every <code>/api/*</code> route requires <code>Authorization: Bearer TOKEN</code>. The device generates a random 256-bit API token and a separate random WPA2 setup-access-point password on first boot and prints them to USB serial. The display shows the setup network name, password, and URL while provisioning. The setup page scans nearby Wi-Fi networks and saves the selected station SSID and password in Preferences NVS; station credentials are not returned by status or printed to serial. Setup routes are restricted to clients connected to the setup access point. The API uses HTTP rather than TLS; keep requests on trusted Wi-Fi.</p>
+<h2>Routes</h2>
+<table><thead><tr><th>Method and path</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>GET /api/status</td><td>Display dimensions, saved-network/connection/setup state, and display job status. Does not disclose SSID or password. Includes <code>lora_enabled: false</code>.</td></tr>
+<tr><td>POST /api/display</td><td>Render text or drawing operations from JSON.</td></tr>
+<tr><td>POST /api/frame</td><td>Upload a full bitmap as <code>application/octet-stream</code>.</td></tr>
+<tr><td>GET /api/frame</td><td>Read the last successfully completed bitmap.</td></tr>
+<tr><td>POST /api/power</td><td>Accepts <code>{"mode":"online"}</code>; Wi-Fi shutdown is rejected.</td></tr>
+</tbody></table>
+<h2>Wi-Fi setup</h2>
+<p>When no network is saved, or the saved network cannot be reached at startup, the board starts its WPA2 setup access point. The display shows its network name, password, and <code>http://192.168.4.1/</code>.</p>
+<table><thead><tr><th>Method and path</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>GET /setup/networks</td><td>Scan nearby networks; returns SSID, signal strength, and whether a password is required. Setup-AP clients only.</td></tr>
+<tr><td>POST /setup/connect</td><td>Accepts <code>{"ssid":"Network name","password":"Network password"}</code>, saves credentials in Preferences NVS, and tries to connect. Setup-AP clients only; successful connection restarts into station mode.</td></tr>
+</tbody></table>
+<h2>Text</h2>
+<pre>curl http://BOARD/api/display \
+  -H "Authorization: Bearer $PAPER_AGENT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Hello","size":3,"x":8,"y":8,"color":"black","background":"white"}'</pre>
+<p>Text size is 1–8. JSON accepts up to 100 operations of type <code>text</code>, <code>line</code>, <code>rect</code>, <code>circle</code>, and <code>pixel</code>. The embedded reference is available at <code>http://BOARD/api</code>.</p>
+<h2>Bitmap layout</h2>
+<p>Read display dimensions from <code>GET /api/status</code>. Paper V1.1 is 250 × 122 pixels / 3,904 bytes. Tracker V1.1 is 160 × 80 / 1,600 bytes. Rows run top to bottom; each row uses ceil(width / 8) bytes; bits are most-significant first and 1 means black.</p>
+<pre>curl http://BOARD/api/frame \
+  -H "Authorization: Bearer $PAPER_AGENT_TOKEN" \
+  -H 'Content-Type: application/octet-stream' \
+  --data-binary @frame.bin</pre>
+<p>A successful write returns HTTP 202 and a job number. Poll <code>/api/status</code> until <code>completed_job</code> matches and <code>busy</code> is false. Panel timeouts set <code>failed_job</code>.</p>
+</body>
+</html>

@@ -1,0 +1,11 @@
+.venv/
+.pio/
+.local/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.bin
+*.elf
+*.map
+*.log

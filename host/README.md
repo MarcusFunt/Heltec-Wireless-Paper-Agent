@@ -1,0 +1,77 @@
+# Local `paperctl` companion and Paper Studio
+
+`paperctl` is a local command-line interface for a coding agent or a person. Paper Studio adds a visual layout editor with a bundled bitmap icon library, bitmap import, a live one-bit preview, and explicit upload to the board. The companion keeps tasks and notifications in SQLite on the computer. It does not need a cloud account.
+
+**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer with Linux containers and host networking enabled, and Heltec Wireless Paper V1.1. The host currently uses a Windows loopback relay; Linux and macOS hosts are not supported. The V1.1.1/V1.2 and Wireless Tracker firmware targets are compile-only until verified on those physical boards.
+
+## Install on Windows
+
+Docker Desktop and Docker Compose are the runtime. Extract the full archive and double-click Install.cmd from its root folder. It installs Docker Desktop through winget if needed, copies the files into %LOCALAPPDATA%\Programs\Heltec Paper Agent, builds the image, starts the Studio container, chooses unused loopback ports, and adds Start Menu shortcuts. Windows may request permission while installing Docker Desktop.
+
+Docker Desktop 4.34 or newer must have host networking enabled in Settings > Resources > Network. Paper Studio binds to 127.0.0.1. A companion relay also binds only to 127.0.0.1 and forwards the board's status and frame API endpoints; it does not store the API token or open a LAN port. The app's state is kept in the Docker volume heltec-wireless-paper-agent-data. Start it again with start-paper-studio.cmd; stop it with stop-paper-agent.cmd. Use paperctl.cmd for CLI operations and configure-board.ps1 -Url http://BOARD-IP to set the target and enter the API token securely. The MCP client config is generated in mcp-server-config.json; its launcher starts the relay before launching the Docker MCP server.
+
+## Design and preview on the computer
+
+Run the visual editor after installation:
+
+~~~powershell
+.\start-paper-studio.cmd
+~~~
+
+Paper Studio opens in the browser on this computer only. Add text, shapes, or icons; drag layers into place; edit their position, size, and color; import PNG/JPEG/WebP bitmaps; undo; and save or reopen a design. The preview redraws while you edit and the shared design saves automatically. It does not refresh the e-paper for every keystroke. Choose **Upload to display** when the composition is ready. **Export 1-bit PBM** saves a standard packed bitmap suitable for other tools.
+
+The icon picker includes 94 Lucide icons as 32 × 32 monochrome PBM bitmaps. They are bundled in paper_agent/icons/, so the editor works offline. See that folder's README and license files for attribution.
+
+## MCP editing with automatic image previews
+
+The Windows installer creates a machine-specific `mcp-server-config.json` in the installation directory. Copy its `heltec-paper` entry into the coding agent's MCP configuration. The generated launcher starts the loopback board relay before running MCP. Avoid substituting a direct `docker compose run` command, which would skip that relay setup.
+
+Every MCP design-changing tool returns the rendered PNG image in the same response. Design edits stay local until the agent calls paper_upload_design or a person chooses Upload to display in Paper Studio.
+
+## Configure once
+
+Find the board's IP address in the router's client list, or use its mDNS URL if the network supports it. On Windows, run configure-board.ps1 -Url http://192.168.1.50; it prompts for the 64-character API token from USB serial without echoing it. The URL and token are stored in the Docker data volume. This configures the host client only; it does not change board settings.
+
+~~~powershell
+.\configure-board.ps1 -Url http://192.168.1.50
+.\paperctl.cmd status
+~~~
+
+## Commands for an agent
+
+The global JSON option makes successful results and errors machine-readable. Commands which change local state immediately try to redraw the board.
+
+~~~powershell
+.\paperctl.cmd --json notify --title "Review needed" --body "Please choose option A or B." --priority high
+.\paperctl.cmd --json todo add "Review the updated schematic"
+.\paperctl.cmd --json todo list
+.\paperctl.cmd --json todo done 1
+.\paperctl.cmd --json dismiss
+.\paperctl.cmd --json sync
+~~~
+
+Notifications stay visible until dismissed by default. Use --ttl SECONDS if desired; expiration removes a note from the active queue, and the next sync or state change displays the next item. Use --dedupe-key task-id to update a notification instead of adding another. Notifications take display priority over the task list; lower-priority notifications remain queued locally.
+
+When a command changes state but the board is offline, paperctl.cmd returns a nonzero exit code and says the update was saved locally. Reconnect the board and run paperctl.cmd sync. This avoids losing agent output while the board is unavailable.
+
+paperctl.cmd clear uploads a blank page but leaves tasks and notifications saved. The next sync redraws the current local state.
+
+For a local coding-agent instruction file, see AGENT_INSTRUCTIONS.md.
+
+## Local data
+
+The URL is stored in the user's configuration directory. Tasks and notifications are stored in a local SQLite database. `paperctl paths` prints the exact paths. There is no remote database or account.
+
+## Dependency maintenance
+
+`requirements.lock` pins the host runtime and its transitive dependencies. `build-requirements.lock` pins the packaging backend. The Docker image also pins the Python base image digest. Refresh these deliberately and rebuild before updating the locks; `requirements.txt` includes the runtime lock.
+
+## API and network notes
+
+The client uses `GET /api/status`, `POST /api/frame`, and polls the accepted display job until completion. The frame uses the display dimensions reported by the board. It can therefore render another size if the firmware reports a compatible monochrome panel, although this package is written for the 250 × 122 Wireless Paper V1.1.
+
+Every API request uses a bearer token. The browser UI prompts once and stores the token in that browser's local storage. The board prints the token to USB serial at startup; protect serial logs and the host config file. The setup access point uses WPA2, with its password printed beside the token.
+
+The firmware uses HTTP rather than TLS. A bearer token prevents unauthenticated clients from controlling the board, but it does not hide request contents or protect the token from someone who can inspect traffic on the network. Keep the board and host on a trusted, encrypted Wi-Fi network; do not use a public hotspot or forward port 80 to the internet. The local companion has no inbound listener; the computer initiates each Wi-Fi request to the board.
+
+The board's LoRa radio is disabled by the firmware and is not used by this companion.
