@@ -16,7 +16,7 @@ This branch adds an experimental TRMNL 7.5 OG target while retaining the existin
 | Heltec Wireless Tracker V1.1 | Existing ST7735 TFT driver | 160 × 80 | 1,600 bytes | Compile-only |
 | TRMNL 7.5 OG / Seeed XIAO ESP32-S3 Plus + EE04 | Seeed_GFX combo 502 / UC8179 | 800 × 480 | 48,000 bytes | Experimental compile target; physical panel verification remains |
 
-TRMNL's custom target uses the XIAO ESP32-S3 Plus, BOARD_SCREEN_COMBO 502, USE_XIAO_EPAPER_DISPLAY_BOARD_EE04, and Seeed_GFX's Setup 502 driver. Its local PlatformIO board profile is adapted from Seeed's published XIAO S3 Plus manifest, and the ESP32 platform release and Seeed_GFX source commit are pinned. PSRAM is enabled; all full-frame working buffers for the 800 × 480 panel are allocated there.
+TRMNL's custom target uses the XIAO ESP32-S3 Plus, BOARD_SCREEN_COMBO 502, USE_XIAO_EPAPER_DISPLAY_BOARD_EE04, and Seeed_GFX's Setup 502 driver. Its local PlatformIO board profile is adapted from Seeed's published XIAO S3 Plus manifest, and the ESP32 platform release and Seeed_GFX source commit are pinned. The local driver config defines the XIAO D8/D10 aliases as GPIO 7/9 for combo 502. PSRAM is enabled; all full-frame working buffers for the 800 × 480 panel are allocated there.
 
 ## Shared bitmap and HTTP contract
 
