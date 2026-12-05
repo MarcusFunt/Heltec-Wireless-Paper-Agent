@@ -18,6 +18,8 @@ This branch adds an experimental TRMNL 7.5 OG target while retaining the existin
 
 TRMNL's custom target uses the XIAO ESP32-S3 Plus, BOARD_SCREEN_COMBO 502, USE_XIAO_EPAPER_DISPLAY_BOARD_EE04, and Seeed_GFX's Setup 502 driver. Its local PlatformIO board profile is adapted from Seeed's published XIAO S3 Plus manifest, and the ESP32 platform release and Seeed_GFX source commit are pinned. The local driver config defines the XIAO D8/D10 aliases as GPIO 7/9 for combo 502. PSRAM is enabled; all full-frame working buffers for the 800 × 480 panel are allocated there.
 
+The pinned Seeed_GFX UC8179 driver has an unbounded BUSY wait. PlatformIO applies a small checked patch from `firmware/patch_seeed_gfx_uc8179.py` so a stuck BUSY signal times out after 15 seconds instead of blocking startup forever. TRMNL status adds `panel_initialized` and `panel_ready`; a timeout marks the display job failed and appears as `display_error` and `last_command_error` in `/api/status`.
+
 ## Shared bitmap and HTTP contract
 
 The host packs rows from top to bottom. Each row has ceil(width / 8) bytes, most-significant bit first, and a set bit means black. The final row byte may contain padding bits when the panel width is not divisible by eight.
@@ -40,6 +42,10 @@ This branch imports two small OpenDisplay configuration references under firmwar
 - ep75-800x480.yaml records OpenDisplay's monochrome 7.5-inch display geometry and panel profile.
 
 OpenDisplay's current hardware matrix also says its Heltec-class s3-n8 target has no Wi-Fi/LAN transport. That is a poor base for this project's coding-agent push workflow. The branch therefore keeps the existing Heltec Wi-Fi/API firmware and uses Seeed_GFX for the TRMNL panel. The OpenDisplay files are reference-only and are not compiled into this application. Their GPL-3.0 license is included alongside them; see the third-party notices at ../THIRD_PARTY_NOTICES.md.
+
+## Physical panel prerequisites
+
+The TRMNL kit's 7.5-inch display uses the board's 24-pin FPC connection. Check that the FPC is fully seated with its metal contacts facing upward and the connector latch closed. The display board jumper must link 24Pin to GND. Seeed notes that a reversed FPC can leave the display blank.
 
 ## Build and install
 

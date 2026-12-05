@@ -20,6 +20,9 @@
 
 using namespace paper;
 
+#ifdef TRMNL_OG
+volatile bool seeedGfxBusyTimedOut = false;
+#endif
 Screen screen;
 class ApiServer : public WebServer {
  public:
@@ -195,8 +198,17 @@ void displayWorker(void*) {
   for (;;) {
     if (xQueueReceive(jobs, &job, portMAX_DELAY) != pdTRUE) continue;
     screen.timeout = false;
+#ifdef TRMNL_OG
+    Serial.println("Panel update starting");
+#endif
     screen.show(pendingFrame);
+#ifdef TRMNL_OG
+    Serial.printf("Panel update returned; timeout=%s\n", screen.timeout ? "yes" : "no");
+#endif
     displayFailed = screen.timeout;
+#ifdef TRMNL_OG
+    if (screen.timeout) lastError = "UC8179 panel BUSY timeout";
+#endif
     xSemaphoreTake(frameLock, portMAX_DELAY);
     if (!screen.timeout) {
       memcpy(front, pendingFrame, FRAME_SIZE);
@@ -292,6 +304,8 @@ void status() {
 #if defined(TRMNL_OG)
   d["panel_setup"] = 502;
   d["panel_driver"] = "Seeed_GFX UC8179";
+  d["panel_initialized"] = !screen.initFailed;
+  d["panel_ready"] = screen.ready() && !displayFailed;
 #elif !defined(WIRELESS_TRACKER)
   d["panel_revision"] = PAPER_REVISION;
 #endif
@@ -413,6 +427,9 @@ void setup() {
                   unsigned(FRAME_SIZE * 3 + MAX_BODY));
     while (true) delay(1000);
   }
+#ifdef TRMNL_OG
+  Serial.println("TRMNL frame buffers allocated");
+#endif
   uint64_t mac=ESP.getEfuseMac(); char suffix[5]; snprintf(suffix,sizeof(suffix),"%04X",unsigned((mac>>32)&0xffff));
   apName=String(AP_PREFIX)+suffix; hostname=String(HOST_PREFIX)+suffix; hostname.toLowerCase();
   prefs.begin("paper",false);
@@ -436,7 +453,13 @@ void setup() {
   }
   frameLock=xSemaphoreCreateMutex(); jobs=xQueueCreate(1,sizeof(FrameJob));
   if (!frameLock || !jobs) { Serial.println("Could not allocate display synchronization objects"); while (true) delay(1000); }
+#ifdef TRMNL_OG
+  Serial.println("Panel initialization starting");
+#endif
   screen.begin();
+#ifdef TRMNL_OG
+  Serial.println("Panel initialization returned");
+#endif
   xTaskCreatePinnedToCore(displayWorker,"screen",8192,nullptr,1,nullptr,1);
   routes(); startWifi();
   Serial.printf("API bearer token (store privately): %s\n",apiToken.c_str());

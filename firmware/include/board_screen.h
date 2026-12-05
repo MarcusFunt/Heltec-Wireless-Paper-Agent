@@ -12,18 +12,26 @@ constexpr const char* HOST_PREFIX = "paper-agent-";
 class Screen : public EPaper {
  public:
   bool timeout = false;
+  bool initFailed = false;
   void begin() {
+    seeedGfxBusyTimedOut = false;
     EPaper::begin();
+    initFailed = seeedGfxBusyTimedOut;
+    timeout = initFailed;
     setRotation(0);
     fillScreen(TFT_WHITE);
   }
+  bool ready() const { return !initFailed && !timeout; }
   void show(const uint8_t* pixels) {
+    if (initFailed) { timeout = true; return; }
     fillScreen(TFT_WHITE);
     for (size_t y = 0; y < paper::HEIGHT; ++y)
       for (size_t x = 0; x < paper::WIDTH; ++x)
         if (pixels[y * paper::STRIDE + x / 8] & (0x80 >> (x % 8)))
           drawPixel(x, y, TFT_BLACK);
+    seeedGfxBusyTimedOut = false;
     update();
+    timeout = seeedGfxBusyTimedOut;
   }
 };
 #elif defined(WIRELESS_TRACKER)
