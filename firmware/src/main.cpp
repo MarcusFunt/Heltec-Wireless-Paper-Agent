@@ -304,7 +304,11 @@ void status() {
   d["mac"] = WiFi.macAddress(); d["hotspot_mac"] = WiFi.softAPmacAddress();
   d["url"] = "http://" + hostname + ".local/"; d["http_port"] = 80;
   d["last_dhcp_ip"] = preferenceString("last_ip");
+#ifdef CONFIG_LWIP_DHCP_RESTORE_LAST_IP
   d["dhcp_restore_last_ip"] = bool(CONFIG_LWIP_DHCP_RESTORE_LAST_IP);
+#else
+  d["dhcp_restore_last_ip"] = false;
+#endif
   d["busy"] = displayBusy; d["display_error"] = displayFailed; d["accepted_job"] = accepted; d["completed_job"] = completed; d["failed_job"] = failedJob;
   d["power_mode"] = "online"; d["cpu_mhz"] = getCpuFrequencyMhz();
   d["uptime_seconds"] = uptimeMs()/1000;
