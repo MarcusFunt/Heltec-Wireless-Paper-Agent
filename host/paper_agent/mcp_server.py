@@ -11,11 +11,11 @@ except ImportError:  # MCP SDK 2.x renamed FastMCP and moved its helpers.
     from mcp.server.mcpserver import Image
 
 from .config import api_token, board_url
-from .design import icon_names, mutate_design, read_design, render_design
-from .device import Device
+from .design import icon_names, mutate_design, read_design, render_design, resize_design, save_design
+from .device import Device, DeviceError
 from .locking import display_lock
 
-mcp = FastMCP("Heltec Wireless Paper Studio")
+mcp = FastMCP("E-Paper Display Studio")
 
 
 def _preview(document: dict[str, Any] | None = None) -> Image:
@@ -28,10 +28,16 @@ def _preview(document: dict[str, Any] | None = None) -> Image:
 @mcp.resource("paper://display/spec")
 def display_spec() -> str:
     """Dimensions, editing tools, and how preview images are returned."""
+    try:
+        status = Device(board_url(), api_token()).status()
+        dimensions = f"Connected display: {status['width']}x{status['height']} monochrome 1-bit ({status.get('board_model', 'e-paper')}). "
+    except (DeviceError, RuntimeError, KeyError):
+        dimensions = "The connected display's native geometry is reported by paper_board_status. "
     return (
-        "The Heltec Wireless Paper display is a 250x122 monochrome 1-bit canvas. "
-        "Design changes are saved on this computer and each editing tool returns the rendered PNG preview "
-        "in the same MCP response. Use paper_upload_design only when you want to refresh the physical display. "
+        dimensions
+        + "Design changes are saved on this computer and each editing tool returns the rendered PNG preview "
+        "in the same MCP response. Use paper_match_display_size before uploading if the design canvas differs "
+        "from the connected display. Use paper_upload_design only when you want to refresh the physical display. "
         "Available Lucide bitmap icons: " + ", ".join(icon_names())
     )
 
@@ -145,6 +151,16 @@ def paper_list_icons() -> list[str]:
 def paper_board_status() -> dict[str, Any]:
     """Read the board's Wi-Fi and display status without changing the screen."""
     return Device(board_url(), api_token()).status()
+
+
+@mcp.tool()
+def paper_match_display_size() -> Image:
+    """Resize the saved design canvas to the connected display's native dimensions and return its preview."""
+    status = Device(board_url(), api_token()).status()
+    current = read_design()
+    resized = resize_design(current, int(status["width"]), int(status["height"]))
+    saved = save_design(resized, expected_revision=current["revision"])
+    return _preview(saved)
 
 
 @mcp.tool()

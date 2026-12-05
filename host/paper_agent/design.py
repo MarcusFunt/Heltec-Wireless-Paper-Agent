@@ -99,8 +99,8 @@ def _icon_image(name: str) -> Image.Image:
 def validate_design(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise DesignError("Design must be a JSON object.")
-    width = _integer(value.get("width", DEFAULT_WIDTH), "width", 16, 512, DEFAULT_WIDTH)
-    height = _integer(value.get("height", DEFAULT_HEIGHT), "height", 16, 512, DEFAULT_HEIGHT)
+    width = _integer(value.get("width", DEFAULT_WIDTH), "width", 16, 800, DEFAULT_WIDTH)
+    height = _integer(value.get("height", DEFAULT_HEIGHT), "height", 16, 480, DEFAULT_HEIGHT)
     background = str(value.get("background", "white")).lower()
     if background not in COLORS:
         raise DesignError("Background must be black or white.")
@@ -128,18 +128,18 @@ def validate_design(value: Any) -> dict[str, Any]:
             text = str(raw.get("text", ""))
             if len(text) > 1600:
                 raise DesignError("Text layers are limited to 1,600 characters.")
-            layer.update(text=text, size=_integer(raw.get("size", 2), "size", 1, 8, 2))
+            layer.update(text=text, size=_integer(raw.get("size", 2), "size", 1, 16, 2))
         elif kind == "line":
             layer.update(x2=_coordinate(raw.get("x2", 0), "x2"), y2=_coordinate(raw.get("y2", 0), "y2"), width=_integer(raw.get("width", 1), "line width", 1, 16, 1))
         elif kind == "circle":
-            layer.update(radius=_integer(raw.get("radius", 8), "radius", 1, 256, 8), fill=bool(raw.get("fill", False)), width=_integer(raw.get("width", 1), "line width", 1, 16, 1))
+            layer.update(radius=_integer(raw.get("radius", 8), "radius", 1, 480, 8), fill=bool(raw.get("fill", False)), width=_integer(raw.get("width", 1), "line width", 1, 16, 1))
         elif kind == "rect":
-            layer.update(width=_integer(raw.get("width", 24), "width", 1, 512, 24), height=_integer(raw.get("height", 16), "height", 1, 512, 16), fill=bool(raw.get("fill", False)), stroke_width=_integer(raw.get("stroke_width", 1), "stroke width", 1, 16, 1))
+            layer.update(width=_integer(raw.get("width", 24), "width", 1, 800, 24), height=_integer(raw.get("height", 16), "height", 1, 480, 16), fill=bool(raw.get("fill", False)), stroke_width=_integer(raw.get("stroke_width", 1), "stroke width", 1, 16, 1))
         elif kind == "icon":
             name = str(raw.get("name", ""))
             if name not in icon_library():
                 raise DesignError(f"Unknown icon {name!r}.")
-            layer.update(name=name, width=_integer(raw.get("width", 24), "width", 1, 512, 24), height=_integer(raw.get("height", 24), "height", 1, 512, 24))
+            layer.update(name=name, width=_integer(raw.get("width", 24), "width", 1, 800, 24), height=_integer(raw.get("height", 24), "height", 1, 480, 24))
         elif kind == "bitmap":
             data = str(raw.get("data", ""))
             if data.startswith("data:"):
@@ -157,9 +157,46 @@ def validate_design(value: Any) -> dict[str, Any]:
                 raise DesignError("Bitmap layers must be valid PNG images.") from None
             if not decoded.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise DesignError("Bitmap layers must use PNG format.")
-            layer.update(data=base64.b64encode(decoded).decode("ascii"), width=_integer(raw.get("width", 32), "width", 1, 512, 32), height=_integer(raw.get("height", 32), "height", 1, 512, 32), transparent_white=bool(raw.get("transparent_white", False)))
+            layer.update(data=base64.b64encode(decoded).decode("ascii"), width=_integer(raw.get("width", 32), "width", 1, 800, 32), height=_integer(raw.get("height", 32), "height", 1, 480, 32), transparent_white=bool(raw.get("transparent_white", False)))
         normalized.append(layer)
     return {"width": width, "height": height, "background": background, "layers": normalized, "revision": _integer(value.get("revision", 0), "revision", 0, 2**53, 0)}
+
+
+def resize_design(document: dict[str, Any], width: int, height: int) -> dict[str, Any]:
+    """Scale a design to a board's native geometry, preserving its aspect ratio."""
+    source = validate_design(document)
+    target_width = _integer(width, "width", 16, 800, DEFAULT_WIDTH)
+    target_height = _integer(height, "height", 16, 480, DEFAULT_HEIGHT)
+    scale = min(target_width / source["width"], target_height / source["height"])
+    offset_x = (target_width - source["width"] * scale) / 2
+    offset_y = (target_height - source["height"] * scale) / 2
+    resized = dict(source)
+    resized["width"], resized["height"] = target_width, target_height
+    layers: list[dict[str, Any]] = []
+    for original in source["layers"]:
+        layer = dict(original)
+        layer["x"] = round(layer["x"] * scale + offset_x)
+        layer["y"] = round(layer["y"] * scale + offset_y)
+        if layer["type"] == "line":
+            layer["x2"] = round(layer["x2"] * scale + offset_x)
+            layer["y2"] = round(layer["y2"] * scale + offset_y)
+            layer["width"] = _integer(round(layer["width"] * scale), "line width", 1, 16, 1)
+        elif layer["type"] == "circle":
+            layer["radius"] = _integer(round(layer["radius"] * scale), "radius", 1, 480, 1)
+            layer["width"] = _integer(round(layer["width"] * scale), "line width", 1, 16, 1)
+        elif layer["type"] == "rect":
+            layer["width"] = _integer(round(layer["width"] * scale), "width", 1, 800, 1)
+            layer["height"] = _integer(round(layer["height"] * scale), "height", 1, 480, 1)
+            layer["stroke_width"] = _integer(round(layer["stroke_width"] * scale), "stroke width", 1, 16, 1)
+        elif layer["type"] in {"icon", "bitmap"}:
+            layer["width"] = _integer(round(layer["width"] * scale), "width", 1, 800, 1)
+            layer["height"] = _integer(round(layer["height"] * scale), "height", 1, 480, 1)
+        elif layer["type"] == "text":
+            font_size = 8 + 4 * layer["size"]
+            layer["size"] = _integer(round((font_size * scale - 8) / 4), "size", 1, 16, 1)
+        layers.append(layer)
+    resized["layers"] = layers
+    return validate_design(resized)
 
 
 def _design_path() -> Path:

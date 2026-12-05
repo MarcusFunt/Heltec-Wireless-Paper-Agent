@@ -18,7 +18,7 @@ PRIORITIES = {"low": 0, "normal": 1, "high": 2}
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="paperctl", description="Post local agent notes and to-dos to a Heltec Wireless Paper.")
+    parser = argparse.ArgumentParser(prog="paperctl", description="Post local agent notes and to-dos to a supported e-paper display.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     commands = parser.add_subparsers(dest="command", required=True)
 

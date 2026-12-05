@@ -6,8 +6,10 @@ usage() {
   cat <<'HELP'
 Usage: ./install.sh [--help]
 
-Interactive setup for Heltec Wireless Paper V1.1/V1.2 or Wireless Tracker V1.1.
-Choose the board and USB serial port. The script creates a local Python environment,
+Interactive setup for Heltec Wireless Paper V1.1/V1.2, Wireless Tracker V1.1,
+or experimental TRMNL 7.5 OG. The TRMNL environment is compile-enabled but
+requires an initial physical panel test. Choose the board and USB serial port.
+The script creates a local Python environment,
 installs tools, builds firmware, offers a private flash backup, and asks before upload.
 
 Configure Wi-Fi after flashing by joining the board's WPA2 setup access point and
@@ -42,14 +44,15 @@ ask_yes() {
   case "$answer" in y|Y|yes|YES) return 0;; '') [[ "$2" == yes ]];; *) return 1;; esac
 }
 
-printf '\nBoard to install:\n  1) Wireless Paper V1.1\n  2) Wireless Tracker V1.1 (160 x 80 TFT)\n  3) Wireless Paper V1.1.1 / V1.2\n'
+printf '\nBoard to install:\n  1) Wireless Paper V1.1\n  2) Wireless Tracker V1.1 (160 x 80 TFT)\n  3) Wireless Paper V1.1.1 / V1.2\n  4) TRMNL 7.5 OG (experimental; hardware test required)\n'
 while true; do
   read -r -p 'Board [1]: ' choice
   case "${choice:-1}" in
     1) environment=paper; break;;
     2) environment=tracker; break;;
     3) environment=paper12; break;;
-    *) echo 'Choose 1, 2, or 3.';;
+    4) environment=trmnl_og; break;;
+    *) echo 'Choose 1, 2, 3, or 4.';;
   esac
 done
 

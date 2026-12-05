@@ -10,6 +10,8 @@
 #include <esp_wifi.h>
 #include <esp_timer.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>
+#include <stdlib.h>
 #include "protocol.h"
 #include "wifi_policy.h"
 #include "wifi_setup.h"
@@ -27,22 +29,33 @@ class ApiServer : public WebServer {
 ApiServer server;
 DNSServer dns;
 Preferences prefs;
+uint8_t* allocateFrameBuffer(size_t bytes) {
+#ifdef TRMNL_OG
+  return static_cast<uint8_t*>(heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+  return static_cast<uint8_t*>(calloc(1, bytes));
+#endif
+}
 class Canvas : public GFX {
  public:
   Canvas() : GFX(paper::WIDTH, paper::HEIGHT) {}
-  uint8_t pixels[FRAME_SIZE]{};
+  uint8_t* pixels = nullptr;
+  bool allocate() { pixels = allocateFrameBuffer(FRAME_SIZE); return pixels != nullptr; }
   uint8_t* getBuffer() { return pixels; }
   void drawPixel(int16_t x, int16_t y, uint16_t color) override {
-    if (x < 0 || x >= int(WIDTH) || y < 0 || y >= int(HEIGHT)) return;
+    if (!pixels || x < 0 || x >= int(WIDTH) || y < 0 || y >= int(HEIGHT)) return;
     uint8_t& b = pixels[y * STRIDE + x / 8]; uint8_t mask = 0x80 >> (x % 8);
     if (color) b |= mask; else b &= ~mask;
   }
 };
 Canvas canvas;
-struct FrameJob { uint32_t id; uint8_t pixels[FRAME_SIZE]; };
+// The queue transfers only a job ID; a single PSRAM frame remains stable until
+// the panel worker finishes, avoiding a 48 KB queue item on TRMNL.
+struct FrameJob { uint32_t id; };
 QueueHandle_t jobs;
 SemaphoreHandle_t frameLock;
-uint8_t front[FRAME_SIZE]{};
+uint8_t* front = nullptr;
+uint8_t* pendingFrame = nullptr;
 volatile bool displayBusy = false, displayFailed = false;
 volatile uint32_t completed = 0;
 uint32_t nextJob = 1, accepted = 0;
@@ -52,7 +65,7 @@ uint32_t wifiRetryAt = 0, restartAt = 0, stationLostAt = 0;
 String apName, hostname, lastError;
 String apiToken, apPassword;
 int powerSaveResult = 0;
-uint8_t httpBody[MAX_BODY];
+uint8_t* httpBody = nullptr;
 size_t httpSize = 0;
 bool httpComplete = false, httpOverflow = false;
 uint64_t uptimeMs() { return uint64_t(esp_timer_get_time()) / 1000; }
@@ -76,7 +89,8 @@ void readHttpBody() {
   else if (raw.status == RAW_ABORTED) httpComplete = false;
 }
 bool readJson(JsonDocument& doc) {
-  return httpComplete && !httpOverflow && !deserializeJson(doc,httpBody,httpSize);
+  return httpComplete && !httpOverflow && httpSize <= MAX_JSON_BODY &&
+         !deserializeJson(doc, httpBody, httpSize);
 }
 
 void reply(int code, const String& body) {
@@ -181,11 +195,11 @@ void displayWorker(void*) {
   for (;;) {
     if (xQueueReceive(jobs, &job, portMAX_DELAY) != pdTRUE) continue;
     screen.timeout = false;
-    screen.show(job.pixels);
+    screen.show(pendingFrame);
     displayFailed = screen.timeout;
     xSemaphoreTake(frameLock, portMAX_DELAY);
     if (!screen.timeout) {
-      memcpy(front, job.pixels, FRAME_SIZE);
+      memcpy(front, pendingFrame, FRAME_SIZE);
     }
     completed = job.id;
     if(screen.timeout)failedJob=job.id;
@@ -196,14 +210,15 @@ void displayWorker(void*) {
 }
 bool enqueueFrame(const uint8_t* data, uint32_t& id) {
   if (displayBusy) { lastError = "Screen is updating; retry after it finishes"; return false; }
-  FrameJob job; job.id = nextJob++; memcpy(job.pixels, data, FRAME_SIZE);
   displayBusy = true;
+  memcpy(pendingFrame, data, FRAME_SIZE);
+  FrameJob job; job.id = nextJob++;
   if (xQueueSend(jobs, &job, 0) != pdTRUE) { displayBusy = false; lastError = "Display queue is full"; return false; }
   id = accepted = job.id; return true;
 }
 bool number(JsonVariantConst value, int low, int high) { return value.is<int>() && value.as<int>() >= low && value.as<int>() <= high; }
 bool validPoint(JsonObjectConst o, const char* x, const char* y) {
-  return number(o[x], -500, 750) && number(o[y], -500, 622);
+  return number(o[x], -500, 1300) && number(o[y], -500, 980);
 }
 bool validColor(JsonVariantConst v) {
   if (number(v,0,1)) return true;
@@ -218,7 +233,7 @@ int ink(JsonVariantConst v, int fallback) {
   return color=="black" || color=="#000000" ? 1 : 0;
 }
 bool renderJson(const uint8_t* data, size_t len, uint32_t& id) {
-  if (len > MAX_BODY) { lastError = "JSON exceeds 8192 bytes"; return false; }
+  if (len > MAX_JSON_BODY) { lastError = "JSON exceeds 8192 bytes"; return false; }
   JsonDocument doc;
   if (deserializeJson(doc, data, len) || !doc.is<JsonObject>()) { lastError = "Expected a JSON object"; return false; }
   if (!doc["action"].isNull()) {
@@ -231,8 +246,8 @@ bool renderJson(const uint8_t* data, size_t len, uint32_t& id) {
   if (!doc["clear"].isNull() && !doc["clear"].is<bool>()) { lastError = "clear must be true or false"; return false; }
   if (!doc["ops"].isNull() && !hasOps) { lastError = "ops must be an array"; return false; }
   if ((!doc["size"].isNull() && !number(doc["size"],1,8)) ||
-      (!doc["x"].isNull() && !number(doc["x"],-500,750)) ||
-      (!doc["y"].isNull() && !number(doc["y"],-500,622)) ||
+      (!doc["x"].isNull() && !number(doc["x"],-500,1300)) ||
+      (!doc["y"].isNull() && !number(doc["y"],-500,980)) ||
       (!doc["wrap"].isNull() && !doc["wrap"].is<bool>()) ||
       (!doc["color"].isNull() && !validColor(doc["color"])) ||
       (!doc["background"].isNull() && !validColor(doc["background"]))) {
@@ -247,8 +262,8 @@ bool renderJson(const uint8_t* data, size_t len, uint32_t& id) {
     bool valid = validPoint(o, "x", "y") && (o["color"].isNull() || validColor(o["color"]));
     if (type == "text") valid &= o["text"].is<const char*>() && (o["size"].isNull() || number(o["size"], 1, 8)) && (o["wrap"].isNull() || o["wrap"].is<bool>());
     else if (type == "line") valid &= validPoint(o, "x2", "y2");
-    else if (type == "rect") valid &= number(o["w"], 1, 500) && number(o["h"], 1, 500) && (o["fill"].isNull() || o["fill"].is<bool>());
-    else if (type == "circle") valid &= number(o["r"], 1, 250) && (o["fill"].isNull() || o["fill"].is<bool>());
+    else if (type == "rect") valid &= number(o["w"], 1, 800) && number(o["h"], 1, 480) && (o["fill"].isNull() || o["fill"].is<bool>());
+    else if (type == "circle") valid &= number(o["r"], 1, 480) && (o["fill"].isNull() || o["fill"].is<bool>());
     else if (type != "pixel") valid = false;
     if (!valid) { lastError = "Invalid drawing operation: " + type; return false; }
   }
@@ -274,7 +289,10 @@ void status() {
   JsonDocument d;
   d["device"] = hostname; d["width"] = WIDTH; d["height"] = HEIGHT;
   d["frame_bytes"] = FRAME_SIZE; d["firmware"] = "1.4.0"; d["board_model"] = BOARD_MODEL;
-#ifndef WIRELESS_TRACKER
+#if defined(TRMNL_OG)
+  d["panel_setup"] = 502;
+  d["panel_driver"] = "Seeed_GFX UC8179";
+#elif !defined(WIRELESS_TRACKER)
   d["panel_revision"] = PAPER_REVISION;
 #endif
   bool connected = WiFi.status() == WL_CONNECTED;
@@ -309,9 +327,11 @@ void routes() {
   server.on("/api",HTTP_GET, [] { server.send_P(200,"text/html; charset=utf-8", API_DOCS); });
   apiRoute("/api/status",HTTP_GET,status);
   apiRoute("/api/frame",HTTP_GET, [] {
-    uint8_t copy[FRAME_SIZE]; xSemaphoreTake(frameLock,portMAX_DELAY); memcpy(copy,front,FRAME_SIZE); xSemaphoreGive(frameLock);
+    xSemaphoreTake(frameLock,portMAX_DELAY);
+    memcpy(httpBody,front,FRAME_SIZE);
+    xSemaphoreGive(frameLock);
     server.sendHeader("Cache-Control","no-store"); server.setContentLength(FRAME_SIZE);
-    server.send(200,"application/octet-stream", ""); server.sendContent((const char*)copy,FRAME_SIZE);
+    server.send(200,"application/octet-stream", ""); server.sendContent((const char*)httpBody,FRAME_SIZE);
   });
   apiRoute("/api/frame",HTTP_POST, [] {
     uint32_t id;
@@ -375,10 +395,20 @@ void startWifi() {
 }
 void setup() {
   Serial.begin(115200);
-  // Assert the SX1262's active-low reset before initializing any other service.
+#ifndef TRMNL_OG
+  // Assert the Heltec SX1262's active-low reset before starting Wi-Fi.
   pinMode(12,OUTPUT); digitalWrite(12,LOW);
-  Serial.println("Heltec Wireless Paper Agent, based on the MIT-licensed Wireless Paper API by Ramazan Yavuz. Provided as is, without warranty; you accept all risk from installation and use.");
   pinMode(18,OUTPUT); digitalWrite(18,LOW); pinMode(0,INPUT_PULLUP);
+#endif
+  Serial.printf("%s Agent, based on the MIT-licensed Wireless Paper API by Ramazan Yavuz. Provided as is, without warranty; you accept all risk from installation and use.\n", BOARD_MODEL);
+  if (!canvas.allocate() ||
+      (front = allocateFrameBuffer(FRAME_SIZE)) == nullptr ||
+      (pendingFrame = allocateFrameBuffer(FRAME_SIZE)) == nullptr ||
+      (httpBody = allocateFrameBuffer(MAX_BODY)) == nullptr) {
+    Serial.printf("Framebuffer allocation failed; need %u bytes of frame buffers.\n",
+                  unsigned(FRAME_SIZE * 3 + MAX_BODY));
+    while (true) delay(1000);
+  }
   uint64_t mac=ESP.getEfuseMac(); char suffix[5]; snprintf(suffix,sizeof(suffix),"%04X",unsigned((mac>>32)&0xffff));
   apName=String(AP_PREFIX)+suffix; hostname=String(HOST_PREFIX)+suffix; hostname.toLowerCase();
   prefs.begin("paper",false);
@@ -401,6 +431,7 @@ void setup() {
     if(!prefs.putString("setup_password",apPassword)) Serial.println("Could not save setup access point password");
   }
   frameLock=xSemaphoreCreateMutex(); jobs=xQueueCreate(1,sizeof(FrameJob));
+  if (!frameLock || !jobs) { Serial.println("Could not allocate display synchronization objects"); while (true) delay(1000); }
   screen.begin();
   xTaskCreatePinnedToCore(displayWorker,"screen",8192,nullptr,1,nullptr,1);
   routes(); startWifi();
@@ -408,11 +439,11 @@ void setup() {
   Serial.printf("Setup access point password: %s\n",apPassword.c_str());
   JsonDocument banner;
   if (provisioningMode) banner["text"] = String("Wi-Fi setup\n")+apName+"\nPassword:\n"+apPassword+"\nhttp://192.168.4.1/";
-  else banner["text"] = String("Connected to Wi-Fi\n")+WiFi.localIP().toString()+"\nWireless Paper Agent";
+  else banner["text"] = String("Connected to Wi-Fi\n")+WiFi.localIP().toString()+"\n"+BOARD_MODEL;
   banner["size"]=WIDTH<200?1:2;
   String boot;serializeJson(banner,boot);uint32_t bootJob;
   renderJson((const uint8_t*)boot.c_str(),boot.length(),bootJob);
-  Serial.println("Wireless Paper agent ready. LoRa is disabled.");
+  Serial.println("Display agent ready. Radio functions are disabled.");
 }
 void loop() {
   if (provisioningMode) dns.processNextRequest();

@@ -12,8 +12,9 @@ from unittest.mock import patch
 from paper_agent import config, store
 from paper_agent.cli import _parser, run
 from paper_agent.device import Device, DeviceError
+from paper_agent.design import default_design, render_design, resize_design
 from paper_agent.locking import display_lock
-from paper_agent.render import render_blank, render_todos
+from paper_agent.render import render_blank, render_notification, render_todos
 from paper_agent.store import Store
 
 
@@ -120,6 +121,30 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(render_blank(), bytes(3904))
         self.assertEqual(len(render_blank(160, 80)), 1600)
 
+    def test_task_and_notification_render_for_trmnl_geometry(self):
+        tasks = [{"id": i, "text": f"task {i}"} for i in range(1, 15)]
+        notification = {"id": "abc123", "title": "Agent needs a decision", "body": "Please review the new dashboard design and choose a layout.", "priority": 2}
+        self.assertEqual(len(render_todos(tasks, 800, 480)), 48000)
+        self.assertEqual(len(render_notification(notification, 1, 800, 480)), 48000)
+
+
+class DesignTests(unittest.TestCase):
+    def test_resize_preserves_aspect_and_renders_target_frame(self):
+        design = default_design()
+        design["revision"] = 4
+        design["layers"] = [
+            {"type": "rect", "x": 10, "y": 12, "width": 30, "height": 20, "fill": False},
+            {"type": "text", "x": 20, "y": 8, "text": "Status", "size": 2},
+        ]
+        resized = resize_design(design, 800, 480)
+        self.assertEqual((resized["width"], resized["height"], resized["revision"]), (800, 480, 4))
+        self.assertEqual((resized["layers"][0]["x"], resized["layers"][0]["y"]), (32, 83))
+        self.assertEqual((resized["layers"][0]["width"], resized["layers"][0]["height"]), (96, 64))
+        self.assertEqual(resized["layers"][1]["size"], 11)
+        frame, preview = render_design(resized)
+        self.assertEqual(len(frame), 48000)
+        self.assertTrue(preview.startswith(b"\x89PNG"))
+
 
 class DeviceTests(unittest.TestCase):
     @classmethod
@@ -127,6 +152,9 @@ class DeviceTests(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             requests = []
             fail_job = False
+            width = 250
+            height = 122
+            frame_bytes = 3904
 
             def log_message(self, *_):
                 pass
@@ -146,7 +174,7 @@ class DeviceTests(unittest.TestCase):
                 if self.path == "/api/status":
                     job = 8 if self.__class__.fail_job else 7
                     return self._send(200, {
-                        "width": 250, "height": 122, "frame_bytes": 3904,
+                        "width": self.__class__.width, "height": self.__class__.height, "frame_bytes": self.__class__.frame_bytes,
                         "completed_job": job, "failed_job": job if self.__class__.fail_job else 0,
                         "busy": False, "display_error": self.__class__.fail_job,
                         "device": "fixture", "ip": "127.0.0.1",
@@ -178,6 +206,9 @@ class DeviceTests(unittest.TestCase):
     def setUp(self):
         self.handler.requests.clear()
         self.handler.fail_job = False
+        self.handler.width = 250
+        self.handler.height = 122
+        self.handler.frame_bytes = 3904
 
     def test_auth_header_and_proxy_bypass(self):
         device = Device(self.base_url, "a" * 64)
@@ -197,6 +228,26 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(result["job"], 7)
         post = next(request for request in self.handler.requests if request[0] == "POST")
         self.assertEqual(post[3], bytes(3904))
+
+    def test_trmnl_status_and_frame_upload(self):
+        self.handler.width = 800
+        self.handler.height = 480
+        self.handler.frame_bytes = 48000
+        frame = bytes(48000)
+        device = Device(self.base_url, "a" * 64)
+        self.assertEqual(device.status()["frame_bytes"], 48000)
+        result = device.show(frame, timeout=1)
+        self.assertEqual(result["job"], 7)
+        post = next(request for request in self.handler.requests if request[0] == "POST")
+        self.assertEqual(len(post[3]), 48000)
+
+    def test_frame_size_mismatch_is_rejected_before_upload(self):
+        self.handler.width = 800
+        self.handler.height = 480
+        self.handler.frame_bytes = 48000
+        with self.assertRaisesRegex(DeviceError, "requires 48000"):
+            Device(self.base_url, "a" * 64).show(bytes(3904), timeout=1)
+        self.assertFalse(any(request[0] == "POST" for request in self.handler.requests))
 
     def test_rejected_token_is_reported(self):
         with self.assertRaisesRegex(DeviceError, "HTTP 401"):

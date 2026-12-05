@@ -5,7 +5,9 @@
 using namespace paper;
 
 int main() {
-#ifdef WIRELESS_TRACKER
+#if defined(TRMNL_OG)
+  static_assert(WIDTH == 800 && HEIGHT == 480 && STRIDE == 100 && FRAME_SIZE == 48000);
+#elif defined(WIRELESS_TRACKER)
   static_assert(WIDTH == 160 && HEIGHT == 80 && STRIDE == 20 && FRAME_SIZE == 1600);
 #else
   static_assert(WIDTH == 250 && HEIGHT == 122 && STRIDE == 32 && FRAME_SIZE == 3904);

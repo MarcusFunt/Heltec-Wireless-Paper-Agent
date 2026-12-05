@@ -92,33 +92,47 @@ def _pack(image: Image.Image) -> bytes:
     return bytes(output)
 
 
+def _display_scale(width: int, height: int) -> float:
+    return max(0.5, min(width / 250, height / 122))
+
+
 def render_todos(todos: list[dict[str, Any]], width: int = 250, height: int = 122) -> bytes:
     image = Image.new("L", (width, height), 255)
     draw = ImageDraw.Draw(image)
-    title_font, row_font = _font(15, True), _font(12)
+    scale = _display_scale(width, height)
+    px = lambda value: max(1, round(value * scale))
+    title_font, row_font = _font(px(15), True), _font(px(12))
     pending = len(todos)
-    draw.text((5, 3), "AGENT TODO", font=title_font, fill=0)
+    draw.text((px(5), px(3)), "AGENT TODO", font=title_font, fill=0)
     count_text = f"{pending} OPEN"
-    draw.text((width - draw.textlength(count_text, font=row_font) - 6, 6), count_text, font=row_font, fill=0)
-    draw.line((5, 22, width - 5, 22), fill=0, width=1)
+    draw.text((width - draw.textlength(count_text, font=row_font) - px(6), px(6)), count_text, font=row_font, fill=0)
+    rule_y = px(22)
+    draw.line((px(5), rule_y, width - px(5), rule_y), fill=0, width=px(1))
     if not todos:
-        draw.text((8, 39), "No open tasks.", font=_font(14, True), fill=0)
-        draw.text((8, 61), "Add with paperctl todo add", font=_font(11), fill=0)
+        draw.text((px(8), px(39)), "No open tasks.", font=_font(px(14), True), fill=0)
+        draw.text((px(8), px(61)), "Add with paperctl todo add", font=_font(px(11)), fill=0)
         return _pack(image)
-    # Reserve a separate footer row when there are more tasks than fit.
-    shown = todos[:4] if pending > 4 else todos[:5]
-    y = 27
+
+    # Keep a separate footer when the list overflows, and scale row spacing to
+    # the connected panel rather than squeezing the Heltec-sized typography.
+    row_y = px(27)
+    row_gap = px(18)
+    footer_y = height - px(14)
+    row_text_height = px(12)
+    max_rows = max(1, (footer_y - row_y - row_text_height) // row_gap + 1)
+    shown = todos[:max_rows]
     for item in shown:
         prefix = f"[ ] {item['id']}  "
-        draw.text((6, y), prefix, font=row_font, fill=0)
-        x = 6 + draw.textlength(prefix, font=row_font)
-        available = max(40, width - int(x) - 5)
+        draw.text((px(6), row_y), prefix, font=row_font, fill=0)
+        x = px(6) + draw.textlength(prefix, font=row_font)
+        available = max(px(40), width - int(x) - px(5))
         line = _wrap(draw, str(item["text"]), row_font, available, 1)[0]
-        draw.text((x, y), line, font=row_font, fill=0)
-        y += 18
+        draw.text((x, row_y), line, font=row_font, fill=0)
+        row_y += row_gap
     if pending > len(shown):
         msg = f"+ {pending - len(shown)} more"
-        draw.text((width - draw.textlength(msg, font=_font(10)) - 6, height - 14), msg, font=_font(10), fill=0)
+        footer_font = _font(px(10))
+        draw.text((width - draw.textlength(msg, font=footer_font) - px(6), footer_y), msg, font=footer_font, fill=0)
     return _pack(image)
 
 
@@ -127,30 +141,34 @@ def render_notification(
 ) -> bytes:
     image = Image.new("L", (width, height), 255)
     draw = ImageDraw.Draw(image)
-    small, title_font, body_font = _font(11, True), _font(15, True), _font(12)
+    scale = _display_scale(width, height)
+    px = lambda value: max(1, round(value * scale))
+    small, title_font, body_font = _font(px(11), True), _font(px(15), True), _font(px(12))
     priority = {0: "LOW", 1: "NORMAL", 2: "HIGH"}.get(notification["priority"], "NOTE")
     label = f"AGENT NOTE · {priority}"
     if count > 1:
         label += f" · {count} QUEUED"
-    draw.text((5, 3), label, font=small, fill=0)
-    draw.line((5, 19, width - 5, 19), fill=0, width=1)
-    y = 23
-    title_lines = _wrap(draw, str(notification["title"]), title_font, width - 12, 2)
+    draw.text((px(5), px(3)), label, font=small, fill=0)
+    draw.line((px(5), px(19), width - px(5), px(19)), fill=0, width=px(1))
+    y = px(23)
+    title_lines = _wrap(draw, str(notification["title"]), title_font, width - px(12), 2)
+    title_step = px(17)
     for line in title_lines:
-        draw.text((6, y), line, font=title_font, fill=0)
-        y += 17
+        draw.text((px(6), y), line, font=title_font, fill=0)
+        y += title_step
     body = str(notification.get("body", ""))
-    footer_y = height - 13
+    footer_y = height - px(13)
     if body:
-        body_lines = _wrap(draw, body, body_font, width - 12, max(1, (footer_y - y - 2) // 15))
+        body_step = px(15)
+        body_lines = _wrap(draw, body, body_font, width - px(12), max(1, (footer_y - y - px(2)) // body_step))
         for line in body_lines:
-            if y + 14 >= footer_y:
+            if y + px(14) >= footer_y:
                 break
-            draw.text((6, y), line, font=body_font, fill=0)
-            y += 15
+            draw.text((px(6), y), line, font=body_font, fill=0)
+            y += body_step
     note_id = str(notification["id"]).split("-")[0]
     footer = f"Dismiss: paperctl dismiss {note_id}"
-    draw.text((6, footer_y), footer, font=_font(9), fill=0)
+    draw.text((px(6), footer_y), footer, font=_font(px(9)), fill=0)
     return _pack(image)
 
 

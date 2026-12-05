@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added an experimental TRMNL 7.5 OG firmware target using Seeed_GFX and the XIAO ESP32-S3 Plus.
+- Expanded the shared one-bit frame API and host preview/rendering path to support 800 × 480 panels.
+- Added board-size matching in Paper Studio and the MCP tools, plus OpenDisplay and Seeed panel-driver reference files.
+- Kept physical TRMNL support provisional until a real-panel refresh and Wi-Fi upload have been checked.
+
 ## 0.3.2 — 2026-12-03
 
 Release hardening for the first public candidate:

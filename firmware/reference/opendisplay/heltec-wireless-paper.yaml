@@ -1,0 +1,64 @@
+# Work in progress: not run on hardware (#133). Pins from Heltec's Wireless Paper V0.4
+# schematic, Meshtastic variants/esp32s3/heltec_wireless_paper*/variant.h and
+# heltec-eink-modules; Heltec says later revisions changed the panel, not the PCB.
+# The panel rail (Vext, GPIO45) is a P-FET switched on by LOW: needs DeviceFlags bit 6 support.
+# Only the V1.0 panel (DEPG0213BNS800, SSD1680) is near a display preset; V1.1 (JD79656) and
+# V1.1.1/V1.2 (SSD1682) have no drive data.
+index: 44
+name: "Heltec Wireless Paper (WIP, untested; V1.0 panel only)"
+target: "esp32"
+connector_pins: [24]
+defaults:
+  display: "ep213-122x250"
+install:
+  type: "esp32"
+  board: "s3-n8"  # ESP32-S3FN8: 8 MB flash, no PSRAM
+  firmwareLetter: "O"
+  githubRepo: "https://github.com/OpenDisplay/Firmware_Unified"
+system_config:
+  ic_type: 2
+  communication_modes: 0x01
+  device_flags: 0x41  # pwr_pin present, active low
+  pwr_pin: 45
+manufacturer_data:
+  manufacturer_id: 0
+  board_type: 0
+  board_revision: 0x01
+display:
+  reset_pin: 6
+  busy_pin: 7
+  dc_pin: 5
+  cs_pin: 4
+  data_pin: 2
+  clk_pin: 3
+  transmission_modes: 25
+power_defaults:
+  battery_sense_pin: 20
+  battery_sense_enable_pin: 19
+  battery_sense_flags: 0x01  # ADC_Ctrl P-FET: enable is active low
+  voltage_scaling_factor: 2000  # 10k / 10k divider: ratio x1000
+led:
+  - instance_number: 0x00
+    led_type: 1
+    led_1_r: 18
+    led_2_g: 0xff
+    led_3_b: 0xff
+    led_4: 0xff
+    led_flags: 0x00
+binary_inputs:
+  - instance_number: 0x00
+    input_type: 1
+    display_as: 1
+    input_pin_1: 0
+    input_pin_2: 0xff
+    input_pin_3: 0xff
+    input_pin_4: 0xff
+    input_pin_5: 0xff
+    input_pin_6: 0xff
+    input_pin_7: 0xff
+    input_pin_8: 0xff
+    pins_used: 0x01
+    invert: 0x01
+    pullups: 0x01
+    pulldowns: 0x00
+    button_data_byte_index: 0

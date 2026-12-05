@@ -26,6 +26,7 @@ from .design import (
     icon_names,
     read_design,
     render_design,
+    resize_design,
     save_design,
     validate_design,
 )
@@ -166,7 +167,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         if path == "/api/studio/status":
             try:
                 status = self._device().status()
-                self._json(200, {"connected": bool(status.get("connected")), "ip": status.get("ip"), "device": status.get("device"), "firmware": status.get("firmware"), "width": status.get("width"), "height": status.get("height"), "message": "Board connected" if status.get("connected") else "Board is not connected to Wi-Fi"})
+                self._json(200, {"connected": bool(status.get("connected")), "ip": status.get("ip"), "device": status.get("device"), "board_model": status.get("board_model"), "firmware": status.get("firmware"), "width": status.get("width"), "height": status.get("height"), "frame_bytes": status.get("frame_bytes"), "message": "Board connected" if status.get("connected") else "Board is not connected to Wi-Fi"})
             except (DeviceError, RuntimeError) as exc:
                 self._json(200, {"connected": False, "message": str(exc)})
             return
@@ -199,6 +200,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                 saved = save_design(design, expected_revision=expected)
                 _, preview = render_design(saved)
                 self._json(200, {"design": saved, "preview_png": base64.b64encode(preview).decode("ascii")})
+                return
+            if path == "/api/studio/match-device-size":
+                expected = value.get("expected_revision")
+                current = read_design()
+                if expected is None or int(expected) != current["revision"]:
+                    raise RevisionConflict(current)
+                status = self._device().status()
+                resized = resize_design(current, int(status["width"]), int(status["height"]))
+                saved = save_design(resized, expected_revision=current["revision"])
+                _, preview = render_design(saved)
+                self._json(200, {"design": saved, "board_model": status.get("board_model"), "preview_png": base64.b64encode(preview).decode("ascii")})
                 return
             if path == "/api/studio/upload":
                 design = validate_design(value.get("design"))

@@ -1,13 +1,13 @@
 # Heltec Wireless Paper Agent Display
 
-A small, local-first notification and to-do display for the **Heltec Wireless Paper V1.1** shown in the supplied board photos. A local coding agent runs `paperctl` on the computer; the command saves the update locally, renders a 250 × 122 monochrome image, and sends it to the board over Wi-Fi. The onboard LoRa transceiver is disabled and unused.
+A small, local-first notification and to-do display for the **Heltec Wireless Paper V1.1**, with an experimental firmware target for the **TRMNL 7.5 OG / Seeed XIAO ESP32-S3 Plus**. A local coding agent runs `paperctl` on the computer; commands save updates locally, render a monochrome frame at the connected display's native dimensions, and send it over Wi-Fi. The Heltec SX1262 LoRa transceiver is disabled and unused.
 
 This package contains two parts:
 
-- `firmware/`: custom Wi-Fi display/API firmware, based on the MIT-licensed [Wireless Paper API](https://github.com/ra-yavuz/wireless-paper-api). It includes a browser interface, HTTP bitmap/text API, display job handling, and revision-specific panel drivers. The SX1262 is held in reset; RadioLib, radio routes, and sender commands are removed. It replaces the existing board firmware when flashed; it is not the Heltec factory firmware or TRMNL firmware.
+- `firmware/`: custom Wi-Fi display/API firmware, based on the MIT-licensed [Wireless Paper API](https://github.com/ra-yavuz/wireless-paper-api). It includes a browser interface, HTTP bitmap/text API, display job handling, and separate panel targets. The SX1262 is held in reset on Heltec boards; RadioLib, radio routes, and sender commands are removed. It replaces the existing board firmware when flashed; it is not Heltec factory firmware or TRMNL firmware.
 - `host/`: the local `paperctl` companion and Paper Studio. It stores tasks and notifications in SQLite, includes a layered visual editor with 94 bitmap icons and image import, creates a live monochrome preview, uploads frames, and exposes design tools through a local MCP server that returns the image preview with each edit.
 
-**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer using Linux containers with host networking enabled, and a Heltec Wireless Paper V1.1 board. The `paper12` and `tracker` firmware environments compile, but they are not supported release targets until they have been checked on their corresponding physical boards. The host app currently depends on a Windows loopback relay and is not supported on Linux or macOS.
+**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer using Linux containers with host networking enabled, and a Heltec Wireless Paper V1.1 board. The `paper12`, `tracker`, and `trmnl_og` firmware environments are experimental compile targets and are not supported release targets until they have been checked on their corresponding physical boards. The experimental TRMNL target, shared frame format, and OpenDisplay reference material are described in [Multi-display support](docs/MULTI_DISPLAY_SUPPORT.md). The host app currently depends on a Windows loopback relay and is not supported on Linux or macOS.
 
 ## How it works
 
@@ -104,6 +104,6 @@ For short setup guidance to place in a coding agent's local instructions, see ho
 
 ## Source and licenses
 
-Original project files are covered by the root MIT license. The firmware and bundled bitmap icons retain their upstream licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The firmware is derived from the MIT-licensed [Wireless Paper API project by Ramazan Yavuz](https://github.com/ra-yavuz/wireless-paper-api), and the host companion also carries its MIT license in [`host/LICENSE`](host/LICENSE).
+Original project files are covered by the root MIT license. The firmware, bundled bitmap icons, and imported reference files retain their upstream licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The OpenDisplay configuration excerpts are separately GPL-3.0-licensed reference files and are not linked into the firmware build. The firmware is derived from the MIT-licensed [Wireless Paper API project by Ramazan Yavuz](https://github.com/ra-yavuz/wireless-paper-api), and the host companion also carries its MIT license in [`host/LICENSE`](host/LICENSE).
 
 The release history is in [`CHANGELOG.md`](CHANGELOG.md). To build a clean, versioned source archive, use `python tools/package_release.py`; see [`RELEASING.md`](RELEASING.md) for the public-release checklist and [`SECURITY.md`](SECURITY.md) for sensitive reports.

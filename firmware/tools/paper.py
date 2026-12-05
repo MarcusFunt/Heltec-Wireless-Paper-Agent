@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send text, JSON drawing commands, or a monochrome image to Wireless Paper."""
+"""Send text, JSON drawing commands, or a monochrome image to a supported e-paper display."""
 import argparse
 import getpass
 import json
@@ -21,8 +21,8 @@ def image_frame(path, width=WIDTH, height=HEIGHT):
     """Fit and dither an image, then pack it MSB-first in the board's frame format."""
     from PIL import Image, ImageOps
 
-    if width < 1 or height < 1 or ((width + 7) // 8) * height > 8192:
-        raise ValueError("screen dimensions must fit a 1..8192 byte frame")
+    if width < 1 or width > 800 or height < 1 or height > 480 or ((width + 7) // 8) * height > 65536:
+        raise ValueError("screen dimensions must be at most 800 × 480 and fit a 1..65536 byte frame")
     stride = (width + 7) // 8
     source = Image.open(path).convert("RGBA")
     opaque = Image.new("RGBA", source.size, "white")

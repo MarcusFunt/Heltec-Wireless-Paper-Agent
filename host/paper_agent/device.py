@@ -1,4 +1,4 @@
-"""Minimal HTTP client for the Wireless Paper API's full-frame endpoint."""
+"""Minimal HTTP client for the agent's monochrome e-paper full-frame API."""
 
 import json
 import os
@@ -46,7 +46,7 @@ class Device:
             width, height, frame_bytes = int(data["width"]), int(data["height"]), int(data["frame_bytes"])
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             raise DeviceError("Board returned an invalid status response") from exc
-        if width < 1 or height < 1 or frame_bytes != ((width + 7) // 8) * height or frame_bytes > 8192:
+        if width < 1 or width > 800 or height < 1 or height > 480 or frame_bytes != ((width + 7) // 8) * height or frame_bytes > 65536:
             raise DeviceError("Board reported unsupported display dimensions or frame size")
         return data
 
@@ -63,6 +63,10 @@ class Device:
         return raw
 
     def show(self, frame: bytes, timeout: int = 75) -> dict:
+        status = self.status()
+        expected = int(status["frame_bytes"])
+        if len(frame) != expected:
+            raise DeviceError(f"Frame has {len(frame)} bytes; board requires {expected} for {status['width']}×{status['height']}")
         # A previous refresh can still be active. Wait for the board's 409 gate.
         deadline = time.monotonic() + timeout
         while True:

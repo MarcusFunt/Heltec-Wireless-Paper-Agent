@@ -1,7 +1,32 @@
 #pragma once
 #include "protocol.h"
 
-#ifdef WIRELESS_TRACKER
+#if defined(TRMNL_OG)
+#include <Adafruit_GFX.h>
+#include <TFT_eSPI.h>
+using GFX = Adafruit_GFX;
+constexpr uint16_t WHITE = 0, BLACK = 1;
+constexpr const char* BOARD_MODEL = "TRMNL 7.5 OG (XIAO ESP32-S3 Plus)";
+constexpr const char* AP_PREFIX = "PaperAgent-";
+constexpr const char* HOST_PREFIX = "paper-agent-";
+class Screen : public EPaper {
+ public:
+  bool timeout = false;
+  void begin() {
+    EPaper::begin();
+    setRotation(0);
+    fillScreen(TFT_WHITE);
+  }
+  void show(const uint8_t* pixels) {
+    fillScreen(TFT_WHITE);
+    for (size_t y = 0; y < paper::HEIGHT; ++y)
+      for (size_t x = 0; x < paper::WIDTH; ++x)
+        if (pixels[y * paper::STRIDE + x / 8] & (0x80 >> (x % 8)))
+          drawPixel(x, y, TFT_BLACK);
+    update();
+  }
+};
+#elif defined(WIRELESS_TRACKER)
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
 using GFX = Adafruit_GFX;

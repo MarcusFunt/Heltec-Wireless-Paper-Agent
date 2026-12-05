@@ -13,3 +13,11 @@ The firmware is derived from the [Wireless Paper API](https://github.com/ra-yavu
 ## Other dependencies
 
 Python packages and PlatformIO libraries are installed from their upstream package registries or repositories; their own license terms continue to apply. See `host/requirements.lock`, `firmware/requirements.txt`, and `firmware/platformio.ini` for the pinned or declared dependency list.
+
+## OpenDisplay reference material
+
+The files under firmware/reference/opendisplay/ are copied configuration data from OpenDisplay/Firmware_Unified at commit 8cf27e2d2aaea9638e26ca20ad0e630340472353. They are GPL-3.0-licensed reference material, not compiled or linked into this firmware. The corresponding upstream license is included beside the excerpts. The root MIT license does not apply to those files.
+
+## Seeed e-paper driver reference
+
+The TRMNL target uses the upstream Seeed_GFX library pinned in firmware/platformio.ini. Its Setup 502 panel configuration is included under firmware/reference/seeed/ as reference, and its upstream license text is included there. The small local firmware/src/driver.h selects that documented configuration for the build. Seeed's PlatformIO board platform is Apache-2.0; it is a build dependency, not copied firmware.
