@@ -43,6 +43,7 @@
   ],
   "name": "Seeed Studio XIAO ESP32-S3 Plus (TRMNL OG)",
   "upload": {
+    "after_reset": "watchdog-reset",
     "flash_size": "16MB",
     "maximum_ram_size": 327680,
     "maximum_size": 16777216,

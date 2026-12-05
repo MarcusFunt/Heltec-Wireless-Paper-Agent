@@ -465,9 +465,57 @@ void setup() {
   Serial.printf("API bearer token (store privately): %s\n",apiToken.c_str());
   Serial.printf("Setup access point password: %s\n",apPassword.c_str());
   JsonDocument banner;
+#ifdef TRMNL_OG
+  // Make first boot unmistakable on the 800x480 panel. The previous compact
+  // text splash occupied only a small corner and could look like a blank
+  // factory image from normal viewing distance.
+  banner["clear"] = true;
+  JsonArray splash = banner["ops"].to<JsonArray>();
+  JsonObject header = splash.add<JsonObject>();
+  header["type"] = "rect"; header["x"] = 0; header["y"] = 0;
+  header["w"] = 800; header["h"] = 72; header["fill"] = true; header["color"] = "black";
+  JsonObject title = splash.add<JsonObject>();
+  title["type"] = "text"; title["x"] = 28; title["y"] = 18;
+  title["text"] = "PAPER AGENT READY"; title["size"] = 3; title["color"] = "white";
+  if (provisioningMode) {
+    JsonObject state = splash.add<JsonObject>();
+    state["type"] = "text"; state["x"] = 30; state["y"] = 112;
+    state["text"] = "WI-FI SETUP REQUIRED"; state["size"] = 3;
+    JsonObject ssid = splash.add<JsonObject>();
+    ssid["type"] = "text"; ssid["x"] = 30; ssid["y"] = 178;
+    ssid["text"] = String("Connect to: ") + apName; ssid["size"] = 2;
+    JsonObject password = splash.add<JsonObject>();
+    password["type"] = "text"; password["x"] = 30; password["y"] = 222;
+    password["text"] = String("Password: ") + apPassword; password["size"] = 2;
+    JsonObject address = splash.add<JsonObject>();
+    address["type"] = "text"; address["x"] = 30; address["y"] = 278;
+    address["text"] = "Open http://192.168.4.1"; address["size"] = 3;
+    JsonObject rule = splash.add<JsonObject>();
+    rule["type"] = "line"; rule["x"] = 30; rule["y"] = 340;
+    rule["x2"] = 770; rule["y2"] = 340;
+    JsonObject note = splash.add<JsonObject>();
+    note["type"] = "text"; note["x"] = 30; note["y"] = 370;
+    note["text"] = "Then send a frame from the local agent service."; note["size"] = 2;
+  } else {
+    JsonObject state = splash.add<JsonObject>();
+    state["type"] = "text"; state["x"] = 30; state["y"] = 130;
+    state["text"] = "DISPLAY IS ONLINE"; state["size"] = 3;
+    JsonObject address = splash.add<JsonObject>();
+    address["type"] = "text"; address["x"] = 30; address["y"] = 190;
+    address["text"] = String("http://") + WiFi.localIP().toString() + "/";
+    address["size"] = 2;
+    JsonObject model = splash.add<JsonObject>();
+    model["type"] = "text"; model["x"] = 30; model["y"] = 240;
+    model["text"] = BOARD_MODEL; model["size"] = 2;
+    JsonObject note = splash.add<JsonObject>();
+    note["type"] = "text"; note["x"] = 30; note["y"] = 300;
+    note["text"] = "Ready to receive agent updates."; note["size"] = 3;
+  }
+#else
   if (provisioningMode) banner["text"] = String("Wi-Fi setup\n")+apName+"\nPassword:\n"+apPassword+"\nhttp://192.168.4.1/";
   else banner["text"] = String("Connected to Wi-Fi\n")+WiFi.localIP().toString()+"\n"+BOARD_MODEL;
   banner["size"]=WIDTH<200?1:2;
+#endif
   String boot;serializeJson(banner,boot);uint32_t bootJob;
   renderJson((const uint8_t*)boot.c_str(),boot.length(),bootJob);
   Serial.println("Display agent ready. Radio functions are disabled.");
