@@ -14,7 +14,7 @@ This branch adds an experimental TRMNL 7.5 OG target while retaining the existin
 | Heltec Wireless Paper V1.1 | Existing heltec-eink-modules V1.1 panel driver | 250 × 122 | 3,904 bytes | Existing supported release profile |
 | Heltec Wireless Paper V1.1.1/V1.2 | Existing V1.2 panel driver | 250 × 122 | 3,904 bytes | Compile-only |
 | Heltec Wireless Tracker V1.1 | Existing ST7735 TFT driver | 160 × 80 | 1,600 bytes | Compile-only |
-| TRMNL 7.5 OG / Seeed XIAO ESP32-S3 Plus + EE04 | Seeed_GFX combo 502 / UC8179 | 800 × 480 | 48,000 bytes | Experimental compile target; physical panel verification remains |
+| TRMNL 7.5 OG / Seeed XIAO ESP32-S3 Plus + EE04 | Seeed_GFX combo 502 / UC8179 | 800 × 480 | 48,000 bytes | Experimental; physical smoke test passed on one XIAO ESP32-S3 Plus + EE04 unit (2026-12-06); other configurations unverified |
 
 TRMNL's custom target uses the XIAO ESP32-S3 Plus, BOARD_SCREEN_COMBO 502, USE_XIAO_EPAPER_DISPLAY_BOARD_EE04, and Seeed_GFX's Setup 502 driver. Its local PlatformIO board profile is adapted from Seeed's published XIAO S3 Plus manifest, and the ESP32 platform release and Seeed_GFX source commit are pinned. The local driver config defines the XIAO D8/D10 aliases as GPIO 7/9 for combo 502. PSRAM is enabled; all full-frame working buffers for the 800 × 480 panel are allocated there.
 
@@ -61,4 +61,6 @@ The interactive installer also lists TRMNL 7.5 OG (experimental). Confirm that t
 
 The automated workflow builds all existing targets plus trmnl_og, checks native frame geometry for all three resolutions, and runs the existing host regression suite with added 800 × 480 rendering, resizing, status, and upload cases. This establishes that the target and host paths compile and agree on frame sizes.
 
-A physical TRMNL unit is still needed to verify the things a compiler cannot establish: first boot and Wi-Fi provisioning, panel orientation and black/white polarity, full refresh completion, the returned board status, and the end-to-end host upload. Until those checks pass, the TRMNL target remains experimental rather than a supported release profile.
+On 2026-12-06, one physical TRMNL 7.5 OG unit with the XIAO ESP32-S3 Plus and EE04/UC8179 800 × 480 panel passed an end-to-end smoke test. The board joined Wi-Fi, reported the panel ready, accepted an authenticated 48,000-byte frame upload, completed the refresh, and returned the expected frame. The hardware check also exercised authorization, malformed-request rejection, binary frames containing null bytes, text and shape rendering, and API status; it restored the exact original frame afterward. Final status was idle with accepted_job=9, completed_job=9, failed_job=0, and display_error=false.
+
+This validates one physical hardware combination and the host-to-board upload path. The TRMNL target remains experimental rather than a supported release profile until more panel batches/revisions and long-term behavior are checked. The Wireless Tracker and Heltec paper12 targets remain compile-only and unverified on their corresponding hardware.

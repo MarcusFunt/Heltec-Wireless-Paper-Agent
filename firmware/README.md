@@ -1,6 +1,6 @@
 # Firmware for Heltec Wireless Paper Agent
 
-This firmware runs the local Wi-Fi display interface and authenticated HTTP API used by `paperctl`. The supported release board remains Wireless Paper V1.1 (`paper`). The V1.1.1/V1.2 (`paper12`), Wireless Tracker V1.1 (`tracker`), and TRMNL 7.5 OG (`trmnl_og`) environments are experimental compile targets and are not supported release targets until each has been checked on physical hardware. See [multi-display support](../docs/MULTI_DISPLAY_SUPPORT.md) and the OpenDisplay reference notes in `reference/opendisplay/`.
+This firmware runs the local Wi-Fi display interface and authenticated HTTP API used by `paperctl`. The supported release board remains Wireless Paper V1.1 (`paper`). The V1.1.1/V1.2 (`paper12`) and Wireless Tracker V1.1 (`tracker`) profiles remain compile-only because those panels have not been tested. The experimental TRMNL 7.5 OG (`trmnl_og`) profile has passed an end-to-end smoke test on one XIAO ESP32-S3 Plus + EE04/UC8179 panel, but is not yet a supported release target. See [multi-display support](../docs/MULTI_DISPLAY_SUPPORT.md) and the OpenDisplay reference notes in `reference/opendisplay/`.
 
 ## Radio is disabled
 
@@ -24,7 +24,7 @@ python3 -m venv .venv
 .venv/bin/pio device monitor --port /dev/ttyUSB0 --baud 115200
 ```
 
-Read the generated 64-character API token and setup access point password from USB serial. The setup password is a separate random 20-character hexadecimal value, stored in Preferences NVS and also shown on the e-ink display while provisioning. `paper` targets the supported Wireless Paper V1.1 panel. `paper12` can be compiled for V1.1.1/V1.2 but has not been hardware-tested and should not be flashed as a supported configuration. The `tracker` and `trmnl_og` environments are experimental and have not been tested on physical hardware. The TRMNL target uses the XIAO ESP32-S3 Plus, Seeed_GFX combo 502, and the UC8179 800 × 480 panel configuration.
+Read the generated 64-character API token and setup access point password from USB serial. The setup password is a separate random 20-character hexadecimal value, stored in Preferences NVS and also shown on the e-ink display while provisioning. `paper` targets the supported Wireless Paper V1.1 panel. `paper12` can be compiled for V1.1.1/V1.2 but has not been hardware-tested and should not be flashed as a supported configuration. The `tracker` environment remains untested on hardware. The experimental `trmnl_og` target has passed a physical smoke test on one XIAO ESP32-S3 Plus + EE04/UC8179 800 × 480 configuration; it is not yet a supported release profile. The TRMNL target uses the XIAO ESP32-S3 Plus, Seeed_GFX combo 502, and the UC8179 800 × 480 panel configuration.
 
 ## Connect
 

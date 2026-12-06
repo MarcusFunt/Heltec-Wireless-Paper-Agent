@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 pioenv = env.subst("$PIOENV")
-if pioenv in ("trmnl_og", "trmnl_diag"):
+if pioenv == "trmnl_og":
     libdeps = Path(env.subst("$PROJECT_LIBDEPS_DIR")) / pioenv / "Seeed_GFX"
     target = libdeps / "TFT_Drivers" / "UC8179_Defines.h"
     if not target.is_file():

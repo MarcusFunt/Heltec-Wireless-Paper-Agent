@@ -7,8 +7,8 @@ usage() {
 Usage: ./install.sh [--help]
 
 Interactive setup for Heltec Wireless Paper V1.1/V1.2, Wireless Tracker V1.1,
-or experimental TRMNL 7.5 OG. The TRMNL environment is compile-enabled but
-requires an initial physical panel test. Choose the board and USB serial port.
+or experimental TRMNL 7.5 OG. The TRMNL target has passed an initial physical
+smoke test on the XIAO ESP32-S3 Plus + EE04 configuration. Confirm the exact board and USB serial port.
 The script creates a local Python environment,
 installs tools, builds firmware, offers a private flash backup, and asks before upload.
 

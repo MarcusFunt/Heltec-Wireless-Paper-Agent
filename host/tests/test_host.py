@@ -38,7 +38,10 @@ def temporary_env(**values):
 
 class ConfigTests(unittest.TestCase):
     def test_saves_validated_credentials_with_private_permissions(self):
-        with tempfile.TemporaryDirectory() as folder, temporary_env(XDG_CONFIG_HOME=folder):
+        with tempfile.TemporaryDirectory() as folder, temporary_env(
+            PAPER_AGENT_CONFIG_DIR=folder,
+            XDG_CONFIG_HOME=folder,
+        ):
             path = config.save_settings("http://192.168.1.50/", "AB" * 32)
             saved = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(saved, {"board_url": "http://192.168.1.50", "api_token": "ab" * 32})
@@ -59,7 +62,10 @@ class StoreTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)
-        self.env = temporary_env(XDG_DATA_HOME=str(self.folder / "data"))
+        self.env = temporary_env(
+            PAPER_AGENT_DATA_DIR=str(self.folder / "data"),
+            XDG_DATA_HOME=str(self.folder / "data"),
+        )
         self.env.__enter__()
         self.addCleanup(self.env.__exit__, None, None, None)
         self.path = self.folder / "state.sqlite3"
@@ -256,7 +262,10 @@ class DeviceTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def test_display_updates_are_serialized_across_callers(self):
-        with tempfile.TemporaryDirectory() as folder, temporary_env(XDG_DATA_HOME=folder):
+        with tempfile.TemporaryDirectory() as folder, temporary_env(
+            PAPER_AGENT_DATA_DIR=folder,
+            XDG_DATA_HOME=folder,
+        ):
             first_entered = threading.Event()
             release_first = threading.Event()
             second_attempted = threading.Event()
@@ -287,8 +296,12 @@ class CliTests(unittest.TestCase):
 
     def test_offline_status_still_reports_local_queue(self):
         with tempfile.TemporaryDirectory() as folder, temporary_env(
-            XDG_DATA_HOME=folder + "/data", XDG_CONFIG_HOME=folder + "/config",
-            PAPER_AGENT_URL=None, PAPER_AGENT_TOKEN=None,
+            PAPER_AGENT_DATA_DIR=folder + "/data",
+            PAPER_AGENT_CONFIG_DIR=folder + "/config",
+            XDG_DATA_HOME=folder + "/data",
+            XDG_CONFIG_HOME=folder + "/config",
+            PAPER_AGENT_URL=None,
+            PAPER_AGENT_TOKEN=None,
         ):
             db = Store()
             db.add_todo("saved while offline")
