@@ -59,13 +59,14 @@ python -m unittest discover -s host/tests -v
 python -m unittest discover -s firmware/tests -v
 ```
 
-To compile all firmware targets, enter `firmware/`, create a virtual environment, and install the pinned PlatformIO requirement:
+To compile all firmware targets, enter `firmware/`, create a virtual environment, and install the pinned PlatformIO requirement. The Heltec and TRMNL profiles use different Arduino framework releases, so build them with separate PlatformIO core directories.
 
 ```sh
 cd firmware
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/pio run -e paper -e paper12 -e tracker -e trmnl_og
+.venv/bin/pio run -e paper -e paper12 -e tracker
+PLATFORMIO_CORE_DIR="$HOME/.platformio-trmnl" .venv/bin/pio run -e trmnl_og
 ```
 
 On Windows PowerShell, use these equivalent firmware commands from `firmware/`:
@@ -73,8 +74,12 @@ On Windows PowerShell, use these equivalent firmware commands from `firmware/`:
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\pio.exe run -e paper -e paper12 -e tracker -e trmnl_og
+.\.venv\Scripts\pio.exe run -e paper -e paper12 -e tracker
+$env:PLATFORMIO_CORE_DIR = Join-Path $env:TEMP "paper-agent-trmnl-platformio"
+.\.venv\Scripts\pio.exe run -e trmnl_og
 ```
+
+If the temporary directory is on a low-space drive, set PLATFORMIO_CORE_DIR to a writable folder on a drive with enough free space.
 
 The optional live-board smoke test requires a reachable board and its 64-character API token from USB serial. Set `PAPER_AGENT_TOKEN` in the environment without echoing the secret, then run this from the package root:
 

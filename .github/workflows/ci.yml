@@ -15,9 +15,16 @@ jobs:
           python -m pip install -r host/requirements.lock -r host/build-requirements.lock
           python -m pip install --no-deps --no-build-isolation -e host
           python -m pip install -r firmware/requirements.txt
-      - name: Build each firmware target
+      - name: Build Heltec firmware targets
         working-directory: firmware
-        run: pio run -e paper -e paper12 -e tracker -e trmnl_og
+        env:
+          PLATFORMIO_CORE_DIR: ${{ runner.temp }}/platformio-heltec
+        run: pio run -e paper -e paper12 -e tracker
+      - name: Build TRMNL firmware with isolated framework cache
+        working-directory: firmware
+        env:
+          PLATFORMIO_CORE_DIR: ${{ runner.temp }}/platformio-trmnl
+        run: pio run -e trmnl_og
       - name: Check installer syntax
         working-directory: firmware
         run: bash -n install.sh
