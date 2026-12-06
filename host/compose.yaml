@@ -2,7 +2,7 @@ name: heltec-wireless-paper-agent
 
 services:
   studio:
-    image: heltec-paper-agent:0.3.2
+    image: heltec-paper-agent:0.3.3
     build:
       context: .
       dockerfile: Dockerfile
@@ -30,7 +30,7 @@ services:
       start_period: 5s
 
   cli:
-    image: heltec-paper-agent:0.3.2
+    image: heltec-paper-agent:0.3.3
     profiles: ["tools"]
     entrypoint: ["paperctl"]
     network_mode: host
@@ -42,7 +42,7 @@ services:
       - paper_agent_data:/data
 
   mcp:
-    image: heltec-paper-agent:0.3.2
+    image: heltec-paper-agent:0.3.3
     profiles: ["mcp"]
     entrypoint: ["paper-agent-mcp"]
     network_mode: host
