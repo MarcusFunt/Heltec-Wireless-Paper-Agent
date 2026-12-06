@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from paper_agent import config, store
+from paper_agent import config, store, studio
 from paper_agent.cli import _parser, run
 from paper_agent.device import Device, DeviceError
 from paper_agent.design import default_design, render_design, resize_design
@@ -258,6 +259,58 @@ class DeviceTests(unittest.TestCase):
     def test_rejected_token_is_reported(self):
         with self.assertRaisesRegex(DeviceError, "HTTP 401"):
             Device(self.base_url, "b" * 64).status()
+
+
+class StudioTests(unittest.TestCase):
+    def test_display_size_mismatch_is_client_error_without_upload(self):
+        class FakeDevice:
+            show_called = False
+
+            def status(self):
+                return {"width": 800, "height": 480, "frame_bytes": 48000}
+
+            def show(self, frame):
+                self.show_called = True
+                return {"job": 1}
+
+        with tempfile.TemporaryDirectory() as folder, temporary_env(
+            PAPER_AGENT_DATA_DIR=folder + "/data",
+            PAPER_AGENT_CONFIG_DIR=folder + "/config",
+            XDG_DATA_HOME=folder + "/data",
+            XDG_CONFIG_HOME=folder + "/config",
+        ):
+            device = FakeDevice()
+            server = studio.StudioServer(("127.0.0.1", 0), "studio-test-token")
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            with patch.object(studio.StudioHandler, "_device", return_value=device):
+                thread.start()
+                try:
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", "/api/studio/design")
+                    design_response = connection.getresponse()
+                    design = json.loads(design_response.read())["design"]
+                    self.assertEqual((design["width"], design["height"]), (250, 122))
+
+                    body = json.dumps({"design": design, "revision": design["revision"]}).encode("utf-8")
+                    connection.request(
+                        "POST",
+                        "/api/studio/upload",
+                        body=body,
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-Studio-Token": "studio-test-token",
+                        },
+                    )
+                    response = connection.getresponse()
+                    payload = json.loads(response.read())
+                    self.assertEqual(response.status, 400)
+                    self.assertIn("Resize the design before uploading", payload["error"])
+                    self.assertFalse(device.show_called)
+                    connection.close()
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=3)
 
 
 class CliTests(unittest.TestCase):

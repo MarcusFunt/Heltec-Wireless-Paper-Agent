@@ -222,7 +222,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     device = self._device()
                     status = device.status()
                     if (design["width"], design["height"]) != (int(status["width"]), int(status["height"])):
-                        raise DeviceError(f"Design is {design['width']}×{design['height']}; board is {status['width']}×{status['height']}. Resize the design before uploading.")
+                        raise DesignError(f"Design is {design['width']}×{design['height']}; board is {status['width']}×{status['height']}. Resize the design before uploading.")
                     result = device.show(frame)
                 self._json(200, {"display": result, "revision": design["revision"], "preview_png": base64.b64encode(preview).decode("ascii")})
                 return
