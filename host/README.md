@@ -2,7 +2,7 @@
 
 `paperctl` is a local command-line interface for a coding agent or a person. Paper Studio adds a visual layout editor with a bundled bitmap icon library, bitmap import, a live one-bit preview, and explicit upload to the board. The companion keeps tasks and notifications in SQLite on the computer. It does not need a cloud account.
 
-**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer with Linux containers and host networking enabled, and Heltec Wireless Paper V1.1. The host currently uses a Windows loopback relay; Linux and macOS hosts are not supported. The V1.1.1/V1.2 and Wireless Tracker firmware targets are compile-only until verified on those physical boards.
+**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer with Linux containers and host networking enabled, and Heltec Wireless Paper V1.1. The host currently uses a Windows loopback relay; Linux and macOS hosts are not supported. The V1.1.1/V1.2 and Wireless Tracker firmware targets are compile-only until verified on those physical boards. The experimental TRMNL 7.5 OG profile has passed an end-to-end smoke test on one XIAO ESP32-S3 Plus + EE04/UC8179 unit, but is not yet a supported release target.
 
 ## Install on Windows
 
@@ -68,7 +68,7 @@ The URL is stored in the user's configuration directory. Tasks and notifications
 
 ## API and network notes
 
-The client uses `GET /api/status`, `POST /api/frame`, and polls the accepted display job until completion. The frame uses the display dimensions reported by the board. It can therefore render another size if the firmware reports a compatible monochrome panel, although this package is written for the 250 × 122 Wireless Paper V1.1.
+The client uses `GET /api/status`, `POST /api/frame`, and polls the accepted display job until completion. It renders to the dimensions reported by the board and supports monochrome frames up to 800 × 480. The TRMNL 7.5 OG path is physically verified on one XIAO ESP32-S3 Plus + EE04/UC8179 unit; other revisions remain unverified.
 
 Every API request uses a bearer token. The browser UI prompts once and stores the token in that browser's local storage. The board prints the token to USB serial at startup; protect serial logs and the host config file. The setup access point uses WPA2, with its password printed beside the token.
 
