@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
 import math
 from functools import lru_cache
 from pathlib import Path
+import re
+import shutil
 import uuid
 from typing import Any, Callable
 
@@ -15,6 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from .locking import named_lock
 from .paths import data_dir
+from . import config
 from .render import _font, _pack
 
 DEFAULT_WIDTH = 250
@@ -37,8 +41,8 @@ class RevisionConflict(DesignError):
         self.current = current
 
 
-def default_design() -> dict[str, Any]:
-    return {"width": DEFAULT_WIDTH, "height": DEFAULT_HEIGHT, "background": "white", "layers": [], "revision": 0}
+def default_design(width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT) -> dict[str, Any]:
+    return {"width": width, "height": height, "background": "white", "layers": [], "revision": 0}
 
 
 def _integer(value: Any, label: str, minimum: int, maximum: int, default: int = 0) -> int:
@@ -199,27 +203,61 @@ def resize_design(document: dict[str, Any], width: int, height: int) -> dict[str
     return validate_design(resized)
 
 
-def _design_path() -> Path:
-    return data_dir() / "studio-design.json"
+def _safe_device_id(device_id: str | None = None) -> str | None:
+    if device_id is None:
+        return config.current_profile_id()
+    return config.validate_profile_id(device_id)
 
 
-def _read_design_unlocked() -> dict[str, Any]:
-    path = _design_path()
+def design_path(device_id: str | None = None) -> Path:
+    resolved = _safe_device_id(device_id)
+    if resolved is None:
+        return data_dir() / "studio-design.json"
+    return data_dir() / "designs" / f"{resolved}.json"
+
+
+def _design_lock(device_id: str | None) -> str:
+    resolved = _safe_device_id(device_id)
+    return "studio-design.lock" if resolved is None else f"studio-design-{resolved}.lock"
+
+
+def has_saved_design(device_id: str | None = None) -> bool:
+    resolved = _safe_device_id(device_id)
+    path = design_path(resolved)
+    if path.exists():
+        return True
+    return resolved is not None and resolved == config.legacy_design_device_id() and (data_dir() / "studio-design.json").exists()
+
+
+def _read_design_unlocked(device_id: str | None = None) -> dict[str, Any]:
+    path = design_path(device_id)
+    if not path.exists() and device_id is not None and device_id == config.legacy_design_device_id():
+        legacy = data_dir() / "studio-design.json"
+        if legacy.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(legacy, path)
     if not path.exists():
-        return default_design()
+        try:
+            profile = config.get_profile(device_id) if device_id is not None else None
+        except RuntimeError:
+            profile = None
+        width = int(profile.get("width") or DEFAULT_WIDTH) if profile else DEFAULT_WIDTH
+        height = int(profile.get("height") or DEFAULT_HEIGHT) if profile else DEFAULT_HEIGHT
+        return default_design(width, height)
     try:
         return validate_design(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, json.JSONDecodeError, DesignError) as exc:
         raise DesignError(f"Could not read the saved design at {path}: {exc}") from exc
 
 
-def read_design() -> dict[str, Any]:
-    with named_lock("studio-design.lock"):
-        return _read_design_unlocked()
+def read_design(device_id: str | None = None) -> dict[str, Any]:
+    resolved = _safe_device_id(device_id)
+    with named_lock(_design_lock(resolved)):
+        return _read_design_unlocked(resolved)
 
 
-def _write_design_unlocked(document: dict[str, Any]) -> dict[str, Any]:
-    path = _design_path()
+def _write_design_unlocked(document: dict[str, Any], device_id: str | None = None) -> dict[str, Any]:
+    path = design_path(device_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     normalized = validate_design(document)
     temporary = path.with_suffix(".json.tmp")
@@ -232,22 +270,50 @@ def _write_design_unlocked(document: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def save_design(document: dict[str, Any], expected_revision: int | None = None) -> dict[str, Any]:
-    with named_lock("studio-design.lock"):
-        current = _read_design_unlocked()
+def save_design(document: dict[str, Any], expected_revision: int | None = None, device_id: str | None = None) -> dict[str, Any]:
+    resolved = _safe_device_id(device_id)
+    with named_lock(_design_lock(resolved)):
+        current = _read_design_unlocked(resolved)
         if expected_revision is not None and current["revision"] != expected_revision:
             raise RevisionConflict(current)
         normalized = validate_design(document)
         normalized["revision"] = current["revision"] + 1
-        return _write_design_unlocked(normalized)
+        return _write_design_unlocked(normalized, resolved)
 
 
-def mutate_design(mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
-    with named_lock("studio-design.lock"):
-        current = _read_design_unlocked()
+def mutate_design(mutator: Callable[[dict[str, Any]], None], device_id: str | None = None) -> dict[str, Any]:
+    resolved = _safe_device_id(device_id)
+    with named_lock(_design_lock(resolved)):
+        current = _read_design_unlocked(resolved)
         mutator(current)
         current["revision"] += 1
-        return _write_design_unlocked(current)
+        return _write_design_unlocked(current, resolved)
+
+
+def initialize_design(
+    device_id: str,
+    mode: str,
+    source_device_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a new device design after an explicit blank, copy, or fit choice."""
+    target_id = config.validate_profile_id(device_id)
+    target_profile = config.get_profile(target_id)
+    target_width = int(target_profile.get("width") or DEFAULT_WIDTH)
+    target_height = int(target_profile.get("height") or DEFAULT_HEIGHT)
+    if mode == "blank":
+        document = default_design(target_width, target_height)
+    elif mode in {"copy", "fit"}:
+        if not source_device_id:
+            raise DesignError("Choose a source device to copy or fit its design.")
+        source = read_design(source_device_id)
+        document = copy.deepcopy(source) if mode == "copy" else resize_design(source, target_width, target_height)
+        document["revision"] = 0
+    else:
+        raise DesignError("Design reuse mode must be copy, fit, or blank.")
+    with named_lock(_design_lock(target_id)):
+        if has_saved_design(target_id):
+            raise DesignError("This display already has a saved design. Switching devices leaves it unchanged.")
+        return _write_design_unlocked(document, target_id)
 
 
 def render_design(document: dict[str, Any]) -> tuple[bytes, bytes]:

@@ -17,7 +17,6 @@ if (Test-Path $envFile) {
         $lines.Add([string]$line)
     }
 }
-$lines.Add("PAPER_BOARD_URL=$($Url.TrimEnd('/'))")
 Set-Content -Path $envFile -Value $lines.ToArray() -Encoding ascii
 
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

@@ -54,11 +54,11 @@ The API requires a bearer token. The setup access point also requires its WPA2 p
 
 On Windows, extract the archive and double-click `Install.cmd`. It installs Docker Desktop through winget if needed, copies the host app under `%LOCALAPPDATA%\Programs\Heltec Paper Agent`, builds and starts Paper Studio in Docker, chooses available loopback ports, creates Start Menu shortcuts, and writes an MCP client configuration example. Windows may ask for permission while installing Docker Desktop.
 
-Docker Desktop 4.34 or newer must have host networking enabled in **Settings > Resources > Network**. The app binds Paper Studio to `127.0.0.1` and uses a small Windows relay bound to `127.0.0.1` for the board's HTTP API. The relay forwards only `/api/status` and `/api/frame` to the configured board URL; it does not open a LAN listener or store the API token. `configure-board.ps1 -Url http://BOARD-IP` updates the relay target and saves the token in the Docker data volume.
+Docker Desktop 4.34 or newer must have host networking enabled in **Settings > Resources > Network**. Paper Studio and the Windows relay both bind to `127.0.0.1`. The relay accepts registered display profiles and forwards only the board's `/api/status` and `/api/frame` endpoints; it keeps profile addresses in memory, drops tokens after checking them, and does not open a LAN listener.
 
 Paper Studio opens at `http://127.0.0.1:PORT/`. App configuration, design files, and SQLite data persist in the named Docker volume `heltec-wireless-paper-agent-data`. The tray-free relay starts when Paper Studio, `paperctl.cmd`, or the MCP server starts; `stop-paper-agent.cmd` stops the Studio container and relay.
 
-To connect a board, run `configure-board.ps1 -Url http://BOARD-IP`; it prompts for the USB-serial API token without echoing it. Use `paperctl.cmd status` to check the connection. This release does not support a Linux or macOS host: the Docker Compose setup relies on Docker Desktop host networking and the Windows loopback relay.
+To register displays, open **Manage displays** in Paper Studio or use `paperctl.cmd device add --name "TRMNL desk" --url http://BOARD-IP`; the CLI prompts for the USB-serial API token without echoing it. Use `paperctl.cmd device list` to see profile IDs, `paperctl.cmd device status ID` to check one, and `paperctl.cmd device use ID` to choose the default. `configure-board.ps1 -Url http://BOARD-IP` remains available to configure or update the default profile. This release does not support a Linux or macOS host: the Docker Compose setup relies on Docker Desktop host networking and the Windows loopback relay.
 
 ## Visual screen design
 
@@ -69,6 +69,8 @@ Run the computer-side editor after installation:
 ~~~
 
 The preview updates as text, shapes, icons, and bitmaps are edited. The display is only refreshed when **Upload to display** is selected. Paper Studio can open/export design JSON and PNG previews, export a one-bit PBM, and load the board's current frame as a bitmap layer.
+
+Each display has its own saved layout and revision. When a display has no layout, choose **Copy**, **Fit to screen**, or **Start blank**; review the preview before uploading. Offline displays stay available for editing. The upload button names the destination and native resolution.
 
 ## Everyday use by a coding agent
 
@@ -85,7 +87,10 @@ For notifications and to-dos, or when MCP is unavailable, use the included paper
 .\paperctl.cmd --json todo done 1
 .\paperctl.cmd --json dismiss
 .\paperctl.cmd --json sync
+.\paperctl.cmd --json sync --device-id DISPLAY-ID --dry-run
 ~~~
+
+Use `paperctl.cmd --json device list`, `paperctl.cmd device use DISPLAY-ID`, and `paperctl.cmd --json device status DISPLAY-ID` to select and check a target. Add another profile with `paperctl.cmd device add --name "Heltec desk" --url http://BOARD-IP`; the token is entered through a hidden prompt. Targeted `notify`, `clear`, and `sync` commands accept `--device-id DISPLAY-ID`.
 
 Notifications stay visible until dismissed by default. A network/display error does not discard the local update: the command returns a nonzero exit code with saved_locally: true, then paperctl.cmd sync retries the current state.
 

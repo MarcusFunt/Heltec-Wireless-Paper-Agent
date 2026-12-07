@@ -1,6 +1,7 @@
 """Cross-platform process lock for ordered display writes."""
 
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import time
@@ -44,7 +45,12 @@ def named_lock(name: str):
 
 
 @contextmanager
-def display_lock():
-    """Serialize the state-change/render/send sequence across CLI processes."""
-    with named_lock("display.lock"):
+def display_lock(device_id: str | None = None):
+    """Serialize uploads to one display without blocking other displays."""
+    if device_id is None:
+        lock_name = "display.lock"
+    else:
+        identity = hashlib.sha256(str(device_id).encode("utf-8")).hexdigest()[:24]
+        lock_name = f"display-{identity}.lock"
+    with named_lock(lock_name):
         yield

@@ -116,7 +116,6 @@ else {
         if ($proxyPort -gt 19100) { throw 'No free loopback relay port found between 19000 and 19100.' }
     }
 }
-$boardLine = $originalEnvLines | Where-Object { $_ -match '^PAPER_BOARD_URL=https?://[^/]+/?$' } | Select-Object -First 1
 $envLines = [System.Collections.Generic.List[string]]::new()
 foreach ($line in $originalEnvLines) {
     if ($line -match '^PAPER_(STUDIO_PORT|AGENT_PROXY_PORT|BOARD_URL)=') { continue }
@@ -124,7 +123,6 @@ foreach ($line in $originalEnvLines) {
 }
 $envLines.Add("PAPER_STUDIO_PORT=$studioPort")
 $envLines.Add("PAPER_AGENT_PROXY_PORT=$proxyPort")
-if ($boardLine) { $envLines.Add($boardLine) } else { $envLines.Add('PAPER_BOARD_URL=') }
 Set-Content -Path $envFile -Value $envLines.ToArray() -Encoding ascii
 
 Write-Host "Using Docker Engine $engine and Compose $composeVersion."

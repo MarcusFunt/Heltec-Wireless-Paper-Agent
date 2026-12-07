@@ -14,11 +14,9 @@ foreach ($line in Get-Content -Path $envFile) {
 }
 $port = 19001
 if ($settings.ContainsKey('PAPER_AGENT_PROXY_PORT')) { $port = [int]$settings['PAPER_AGENT_PROXY_PORT'] }
-$boardUrl = ''
-if ($settings.ContainsKey('PAPER_BOARD_URL')) { $boardUrl = $settings['PAPER_BOARD_URL'] }
 $pidFile = Join-Path $installRoot 'host\board-relay.pid'
 $healthUrl = "http://127.0.0.1:$port/__health"
-$expectedIdentity = "heltec-paper-relay/1|$boardUrl"
+$expectedIdentity = 'heltec-paper-relay/2|multi-profile'
 
 function Get-RelayIdentity {
     try {
@@ -42,7 +40,7 @@ elseif (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Silentl
 $serverScript = Join-Path $installRoot 'board-relay.ps1'
 $stdoutLog = Join-Path $installRoot 'host\board-relay.stdout.log'
 $stderrLog = Join-Path $installRoot 'host\board-relay.stderr.log'
-$argumentLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -RunServer -Port {1} -BoardUrl "{2}" -PidFile "{3}"' -f $serverScript, $port, $boardUrl, $pidFile
+$argumentLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -RunServer -Port {1} -PidFile "{2}"' -f $serverScript, $port, $pidFile
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $process = Start-Process -FilePath $powershell -ArgumentList $argumentLine -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
 

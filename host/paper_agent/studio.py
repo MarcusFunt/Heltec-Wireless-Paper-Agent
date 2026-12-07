@@ -11,12 +11,12 @@ import os
 from pathlib import Path
 import secrets
 import sys
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 from PIL import Image
 
-from .config import api_token, board_url
+from . import config
 from .design import (
     DEFAULT_HEIGHT,
     DEFAULT_WIDTH,
@@ -30,7 +30,8 @@ from .design import (
     save_design,
     validate_design,
 )
-from .device import Device, DeviceError
+from . import design as design_module
+from .device import Device, DeviceError, DeviceOfflineError
 from .locking import display_lock
 
 STATIC_HTML = Path(__file__).parent / "static" / "studio.html"
@@ -55,6 +56,17 @@ def _png_bytes(image: Image.Image) -> bytes:
     out = io.BytesIO()
     image.save(out, format="PNG", optimize=True)
     return out.getvalue()
+
+
+def _profile_target(profile: dict, status: dict | None = None) -> dict:
+    data = status or {}
+    return {
+        "device_id": profile["id"],
+        "name": profile.get("name", "Display"),
+        "model": data.get("board_model") or data.get("model") or data.get("device") or profile.get("model"),
+        "width": data.get("width") or profile.get("width"),
+        "height": data.get("height") or profile.get("height"),
+    }
 
 
 class StudioServer(ThreadingHTTPServer):
@@ -109,13 +121,34 @@ class StudioHandler(BaseHTTPRequestHandler):
             raise DesignError("Request body must be a JSON object.")
         return value
 
-    def _device(self) -> Device:
-        return Device(board_url(), api_token())
+    def _device(self, device_id: str | None = None) -> Device:
+        profile = config.get_profile(device_id)
+        return Device(profile["url"], profile["api_token"], profile["id"])
+
+    def _selected_device_id(self, value: dict | None = None) -> str | None:
+        query = parse_qs(urlsplit(self.path).query)
+        candidate = (value or {}).get("device_id") or (query.get("device_id") or [None])[0]
+        return config.validate_profile_id(candidate) if candidate else config.current_profile_id()
+
+    def _connect_profile(self, device_id: str) -> dict:
+        profile = config.get_profile(device_id)
+        try:
+            status = Device(profile["url"], profile["api_token"], profile["id"]).status()
+            connected = bool(status.get("connected", True))
+            saved = config.update_profile_status(device_id, status, None if connected else "Board is not connected to Wi-Fi")
+            return {"connected": connected, "profile": saved, "status": status if connected else None,
+                    "error": None if connected else {"code": "offline", "message": "Board is not connected to Wi-Fi"}}
+        except DeviceError as exc:
+            saved = config.update_profile_status(device_id, error=str(exc))
+            return {"connected": False, "profile": saved, "status": None, "error": {"code": exc.code, "message": str(exc)}}
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if path == "/favicon.ico":
             self._send(204, b"", "image/x-icon")
+            return
+        if path == "/api/studio/devices":
+            self._json(200, config.public_settings())
             return
         if path in ("/", "/index.html"):
             try:
@@ -126,15 +159,17 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/studio/design":
             try:
-                design = read_design()
-                frame, preview = render_design(design)
-                self._json(200, {"design": design, "preview_png": base64.b64encode(preview).decode("ascii")})
+                device_id = self._selected_device_id()
+                document = read_design(device_id)
+                _, preview = render_design(document)
+                self._json(200, {"device_id": device_id, "design_exists": design_module.has_saved_design(device_id), "design": document, "preview_png": base64.b64encode(preview).decode("ascii")})
             except DesignError as exc:
                 self._json(500, {"error": str(exc)})
             return
         if path == "/api/studio/revision":
             try:
-                self._json(200, {"revision": read_design()["revision"]})
+                device_id = self._selected_device_id()
+                self._json(200, {"device_id": device_id, "revision": read_design(device_id)["revision"]})
             except DesignError as exc:
                 self._json(500, {"error": str(exc)})
             return
@@ -150,36 +185,49 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/studio/preview.png":
             try:
-                _, preview = render_design(read_design())
+                _, preview = render_design(read_design(self._selected_device_id()))
                 self._send(200, preview, "image/png")
             except DesignError as exc:
                 self._json(500, {"error": str(exc)})
             return
         if path == "/api/studio/frame.pbm":
             try:
-                design = read_design()
-                frame, _ = render_design(design)
-                header = f"P4\n{design['width']} {design['height']}\n".encode("ascii")
+                document = read_design(self._selected_device_id())
+                frame, _ = render_design(document)
+                header = f"P4\n{document['width']} {document['height']}\n".encode("ascii")
                 self._send(200, header + frame, "image/x-portable-bitmap", {"Content-Disposition": 'attachment; filename="wireless-paper-frame.pbm"'})
             except DesignError as exc:
                 self._json(500, {"error": str(exc)})
             return
         if path == "/api/studio/status":
             try:
-                status = self._device().status()
-                self._json(200, {"connected": bool(status.get("connected")), "ip": status.get("ip"), "device": status.get("device"), "board_model": status.get("board_model"), "firmware": status.get("firmware"), "width": status.get("width"), "height": status.get("height"), "frame_bytes": status.get("frame_bytes"), "message": "Board connected" if status.get("connected") else "Board is not connected to Wi-Fi"})
+                device_id = self._selected_device_id()
+                if device_id is None:
+                    raise RuntimeError("No display profile configured. Add a profile to begin.")
+                result = self._connect_profile(device_id)
+                profile = result["profile"]
+                status = result["status"] or {}
+                self._json(200, {
+                    "connected": result["connected"], "device_id": device_id, "device_name": profile["name"],
+                    "profile": profile, "ip": status.get("ip"), "device": status.get("device"),
+                    "board_model": profile.get("model"), "firmware": profile.get("firmware"),
+                    "width": status.get("width") or profile.get("width"), "height": status.get("height") or profile.get("height"),
+                    "frame_bytes": status.get("frame_bytes"), "message": "Display connected" if result["connected"] else result["error"]["message"],
+                    "error": result["error"],
+                })
             except (DeviceError, RuntimeError) as exc:
-                self._json(200, {"connected": False, "message": str(exc)})
+                self._json(200, {"connected": False, "device_id": None, "message": str(exc), "error": {"code": "not_configured", "message": str(exc)}})
             return
         if path == "/api/studio/board-image":
             try:
-                device = self._device()
+                device_id = self._selected_device_id()
+                device = self._device(device_id)
                 status = device.status()
                 frame = device.load_frame()
                 png = _png_bytes(_frame_image(frame, int(status["width"]), int(status["height"])))
-                self._json(200, {"width": int(status["width"]), "height": int(status["height"]), "png_base64": base64.b64encode(png).decode("ascii")})
+                self._json(200, {"device_id": device_id, "width": int(status["width"]), "height": int(status["height"]), "png_base64": base64.b64encode(png).decode("ascii")})
             except (DeviceError, RuntimeError, KeyError, ValueError) as exc:
-                self._json(503, {"error": str(exc)})
+                self._json(503, {"error": str(exc), "code": getattr(exc, "code", "offline")})
             return
         self._json(404, {"error": "Not found"})
 
@@ -187,52 +235,114 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not secrets.compare_digest(self.headers.get("X-Studio-Token", ""), self.server.studio_token):
             self._json(403, {"error": "This local Studio request is not authorized."})
             return
+        request_path = urlsplit(self.path).path
+        upload_target = None
         try:
             value = self._read_json()
-            path = urlsplit(self.path).path
+            path = request_path
+            if path == "/api/studio/devices":
+                profile = config.add_profile(value.get("name", ""), value.get("url", ""), value.get("token", ""))
+                result = self._connect_profile(profile["id"])
+                self._json(201, result)
+                return
+            device_routes = path.strip("/").split("/")
+            if len(device_routes) == 5 and device_routes[:3] == ["api", "studio", "devices"]:
+                device_id, action = config.validate_profile_id(device_routes[3]), device_routes[4]
+                if action == "test":
+                    self._json(200, self._connect_profile(device_id))
+                    return
+                if action == "select":
+                    profile = config.select_profile(device_id)
+                    document = read_design(device_id)
+                    _, preview = render_design(document)
+                    self._json(200, {"profile": profile, "design_exists": design_module.has_saved_design(device_id), "design": document, "preview_png": base64.b64encode(preview).decode("ascii")})
+                    return
+                if action == "default":
+                    self._json(200, {"profile": config.set_default_profile(device_id)})
+                    return
+                if action == "rename":
+                    self._json(200, {"profile": config.rename_profile(device_id, value.get("name", ""))})
+                    return
+                if action == "remove":
+                    self._json(200, {"profile": config.remove_profile(device_id)})
+                    return
+            if len(device_routes) == 6 and device_routes[:3] == ["api", "studio", "devices"] and device_routes[5] == "initialize":
+                device_id = config.validate_profile_id(device_routes[3])
+                if device_routes[4] != "design":
+                    self._json(404, {"error": "Not found", "code": "not_found"})
+                    return
+                document = design_module.initialize_design(device_id, str(value.get("mode", "")), value.get("source_device_id"))
+                _, preview = render_design(document)
+                self._json(200, {"device_id": device_id, "design": document, "preview_png": base64.b64encode(preview).decode("ascii")})
+                return
             if path == "/api/studio/design":
                 design = value.get("design")
                 if not isinstance(design, dict):
                     raise DesignError("Request needs a design object.")
+                device_id = self._selected_device_id(value)
                 expected = value.get("expected_revision")
                 if expected is not None:
                     expected = int(expected)
-                saved = save_design(design, expected_revision=expected)
+                saved = save_design(design, expected_revision=expected, device_id=device_id)
                 _, preview = render_design(saved)
-                self._json(200, {"design": saved, "preview_png": base64.b64encode(preview).decode("ascii")})
+                self._json(200, {"device_id": device_id, "design": saved, "preview_png": base64.b64encode(preview).decode("ascii")})
                 return
             if path == "/api/studio/match-device-size":
                 expected = value.get("expected_revision")
-                current = read_design()
+                device_id = self._selected_device_id(value)
+                current = read_design(device_id)
                 if expected is None or int(expected) != current["revision"]:
                     raise RevisionConflict(current)
-                status = self._device().status()
+                status = self._device(device_id).status()
                 resized = resize_design(current, int(status["width"]), int(status["height"]))
-                saved = save_design(resized, expected_revision=current["revision"])
+                saved = save_design(resized, expected_revision=current["revision"], device_id=device_id)
                 _, preview = render_design(saved)
-                self._json(200, {"design": saved, "board_model": status.get("board_model"), "preview_png": base64.b64encode(preview).decode("ascii")})
+                self._json(200, {"device_id": device_id, "design": saved, "board_model": status.get("board_model"), "preview_png": base64.b64encode(preview).decode("ascii")})
                 return
             if path == "/api/studio/upload":
+                device_id = self._selected_device_id(value)
+                try:
+                    profile = config.get_profile(device_id)
+                except RuntimeError:
+                    profile = {"id": device_id, "name": "Active display"}
+                upload_target = _profile_target(profile)
                 design = validate_design(value.get("design"))
-                current = read_design()
+                current = read_design(device_id)
                 if int(value.get("revision", -1)) != current["revision"] or design["revision"] != current["revision"]:
                     raise RevisionConflict(current)
                 frame, preview = render_design(design)
-                with display_lock():
-                    device = self._device()
+                with display_lock(device_id):
+                    device = self._device(device_id)
                     status = device.status()
+                    upload_target = _profile_target(profile, status)
                     if (design["width"], design["height"]) != (int(status["width"]), int(status["height"])):
-                        raise DesignError(f"Design is {design['width']}×{design['height']}; board is {status['width']}×{status['height']}. Resize the design before uploading.")
+                        raise DesignError(f"Design is {design['width']}×{design['height']}; display is {status['width']}×{status['height']}. Resize the design before uploading. Match the display size and review the preview before uploading.")
                     result = device.show(frame)
-                self._json(200, {"display": result, "revision": design["revision"], "preview_png": base64.b64encode(preview).decode("ascii")})
+                result.update(device_id=device_id, device_name=profile["name"], width=status["width"], height=status["height"])
+                self._json(200, {"target": upload_target, "display": result, "revision": design["revision"], "preview_png": base64.b64encode(preview).decode("ascii")})
                 return
             self._json(404, {"error": "Not found"})
         except RevisionConflict as exc:
-            self._json(409, {"error": str(exc), "design": exc.current})
+            payload = {"error": str(exc), "code": "revision_conflict", "design": exc.current}
+            if request_path == "/api/studio/upload" and upload_target is not None:
+                payload["target"] = upload_target
+            self._json(409, payload)
         except (DesignError, ValueError, TypeError) as exc:
-            self._json(400, {"error": str(exc)})
-        except (DeviceError, RuntimeError) as exc:
-            self._json(503, {"error": str(exc)})
+            code = "dimension_mismatch" if "display is" in str(exc) else "invalid_request"
+            payload = {"error": str(exc), "code": code}
+            if request_path == "/api/studio/upload" and upload_target is not None:
+                payload["target"] = upload_target
+            self._json(400, payload)
+        except DeviceError as exc:
+            payload = {"error": str(exc), "code": exc.code}
+            if request_path == "/api/studio/upload" and upload_target is not None:
+                payload["target"] = upload_target
+            self._json(503, payload)
+        except RuntimeError as exc:
+            payload = {"error": str(exc), "code": "invalid_profile"}
+            if request_path == "/api/studio/upload" and upload_target is not None:
+                payload["target"] = upload_target
+            self._json(404, payload)
 
 
 def main(argv: list[str] | None = None) -> int:
