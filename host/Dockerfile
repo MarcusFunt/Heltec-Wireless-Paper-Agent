@@ -23,5 +23,5 @@ RUN python -m pip install --no-cache-dir --no-deps --no-build-isolation . \
 
 USER paperagent
 VOLUME ["/data"]
-EXPOSE 8765
-CMD ["paperstudio", "--host", "0.0.0.0", "--port", "8765", "--no-browser"]
+EXPOSE 18769
+CMD ["paperstudio", "--host", "0.0.0.0", "--port", "18769", "--no-browser"]

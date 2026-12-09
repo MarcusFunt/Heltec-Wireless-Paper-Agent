@@ -37,7 +37,7 @@ def _target(profile: dict[str, Any], status: dict[str, Any] | None = None) -> di
 
 
 def _device(profile: dict[str, Any]) -> Device:
-    return Device(profile["url"], profile["api_token"], profile["id"])
+    return Device(profile["url"], config.api_token(profile["id"]), profile["id"])
 
 
 def _preview(document: dict[str, Any] | None = None, device_id: str | None = None) -> Image:

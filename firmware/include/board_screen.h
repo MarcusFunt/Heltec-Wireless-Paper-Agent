@@ -7,6 +7,8 @@
 using GFX = Adafruit_GFX;
 constexpr uint16_t WHITE = 0, BLACK = 1;
 constexpr const char* BOARD_MODEL = "TRMNL 7.5 OG (XIAO ESP32-S3 Plus)";
+constexpr const char* BOARD_MODEL_SLUG = "trmnl_og";
+constexpr const char* BOARD_HARDWARE_REVISION = "og";
 constexpr const char* AP_PREFIX = "PaperAgent-";
 constexpr const char* HOST_PREFIX = "paper-agent-";
 class Screen : public EPaper {
@@ -40,6 +42,8 @@ class Screen : public EPaper {
 using GFX = Adafruit_GFX;
 constexpr uint16_t WHITE = 0, BLACK = 1;
 constexpr const char* BOARD_MODEL = "Heltec Wireless Tracker V1.1";
+constexpr const char* BOARD_MODEL_SLUG = "tracker";
+constexpr const char* BOARD_HARDWARE_REVISION = "1.1";
 constexpr const char* AP_PREFIX = "WirelessTracker-";
 constexpr const char* HOST_PREFIX = "wireless-tracker-";
 class Screen {
@@ -81,6 +85,12 @@ class Screen {
 #else
 #include <heltec-eink-modules.h>
 constexpr const char* BOARD_MODEL = "Heltec Wireless Paper";
+constexpr const char* BOARD_MODEL_SLUG = "paper";
+#if PAPER_REVISION == 12
+constexpr const char* BOARD_HARDWARE_REVISION = "1.2";
+#else
+constexpr const char* BOARD_HARDWARE_REVISION = "1.1";
+#endif
 constexpr const char* AP_PREFIX = "WirelessPaper-";
 constexpr const char* HOST_PREFIX = "wireless-paper-";
 #if PAPER_REVISION == 12
@@ -94,7 +104,8 @@ class Screen : public Panel {
   void begin() {
     // The display library powers its panel rail on demand. The SX1262 remains
     // held in reset by main.cpp throughout this Wi-Fi-only application.
-    setRotation(1);
+    // Keep the 250x122 landscape frame while flipping the Heltec panel 180°.
+    setRotation(3);
   }
   void show(const uint8_t* pixels) {
     fastmodeOff(); fillScreen(WHITE);

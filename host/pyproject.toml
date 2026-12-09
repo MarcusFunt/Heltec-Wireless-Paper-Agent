@@ -8,7 +8,7 @@ version = "0.3.3"
 description = "A local CLI and visual design studio for supported e-paper displays"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["Pillow>=11,<14", "mcp>=1.28,<2"]
+dependencies = ["Pillow>=11,<14", "mcp>=1.28,<2", "esptool==4.7.0", "pyserial==3.5"]
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Marcus Funt" }]

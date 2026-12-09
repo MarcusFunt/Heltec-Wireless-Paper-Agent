@@ -78,16 +78,6 @@ $composeVersion = & docker compose version --short 2>$null
 if ($LASTEXITCODE -ne 0 -or -not $composeVersion) {
     throw 'Docker Compose is required. Update Docker Desktop and rerun this installer.'
 }
-$dockerSettingsPath = Join-Path $env:APPDATA 'Docker\settings-store.json'
-if (-not (Test-Path $dockerSettingsPath)) {
-    throw "Could not verify Docker Desktop host networking because its settings file is missing at $dockerSettingsPath. Open Docker Desktop, enable host networking in Settings > Resources > Network, then rerun Install.cmd."
-}
-try { $dockerSettings = Get-Content -Raw -Path $dockerSettingsPath | ConvertFrom-Json }
-catch { throw "Could not read Docker Desktop settings at $dockerSettingsPath." }
-if ($dockerSettings.HostNetworkingEnabled -ne $true) {
-    throw 'Enable Docker Desktop host networking in Settings > Resources > Network, then rerun Install.cmd. Paper Studio uses loopback-only host networking to reach the board safely.'
-}
-
 $hostDirectory = Join-Path $installRoot 'host'
 $envFile = Join-Path $hostDirectory '.env'
 $originalEnvLines = if (Test-Path $envFile) { @(Get-Content -Path $envFile) } else { @() }
@@ -97,10 +87,10 @@ if ($portMatch) {
     $studioPort = [int]$Matches[1]
 }
 else {
-    $studioPort = 8765
+    $studioPort = 18769
     while (Get-NetTCPConnection -State Listen -LocalPort $studioPort -ErrorAction SilentlyContinue) {
         $studioPort++
-        if ($studioPort -gt 8785) { throw 'No free local port found between 8765 and 8785.' }
+        if ($studioPort -gt 18799) { throw 'No free local port found between 18769 and 18799.' }
     }
 }
 
@@ -128,8 +118,10 @@ Set-Content -Path $envFile -Value $envLines.ToArray() -Encoding ascii
 Write-Host "Using Docker Engine $engine and Compose $composeVersion."
 Write-Host "Building and starting Paper Studio on localhost:$studioPort ..."
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-& $powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installRoot 'ensure-board-relay.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Could not start the local board relay.' }
+& $powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installRoot 'install-firmware-worker.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Could not install the pinned firmware build and USB tools.' }
+& $powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installRoot 'ensure-paper-agent-services.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Could not start the local Paper Agent services.' }
 Push-Location $hostDirectory
 try {
     & docker compose --ansi never up -d --build studio
@@ -145,8 +137,8 @@ $studioUrl = "http://127.0.0.1:$studioPort/"
 $ready = $false
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri ($studioUrl + 'api/studio/revision') -TimeoutSec 2
-        if ($response.StatusCode -eq 200) { $ready = $true; break }
+        $response = Invoke-RestMethod -Uri ($studioUrl + '__health') -TimeoutSec 2
+        if ($response.ready -eq $true -and $response.service -eq 'paper-studio') { $ready = $true; break }
     }
     catch {
         Start-Sleep -Seconds 2
@@ -178,7 +170,8 @@ foreach ($shortcutInfo in @(
 Write-Host "Paper Studio is ready at $studioUrl"
 Write-Host "Persistent application state is stored in the Docker volume 'heltec-wireless-paper-agent-data'."
 Write-Host "MCP client config example: $(Join-Path $installRoot 'mcp-server-config.json')"
-Write-Host "The board relay listens only on 127.0.0.1:$proxyPort. Docker Desktop host networking must stay enabled."
+Write-Host "The browser service is published on 127.0.0.1:$studioPort. Docker Desktop host networking is not required."
+Write-Host "The board relay remains loopback-only on 127.0.0.1:$proxyPort."
 Write-Host "For CLI commands, use $(Join-Path $installRoot 'paperctl.cmd'). To set up the board, run configure-board.ps1 -Url http://BOARD-IP."
 if (-not $NoBrowser) {
     Start-Process $studioUrl

@@ -13,7 +13,7 @@ WIDTH, HEIGHT = 250, 122
 def prompt_token():
     token = os.environ.get("PAPER_AGENT_TOKEN") or getpass.getpass("Board API token: ")
     if len(token) != 64 or any(c not in "0123456789abcdefABCDEF" for c in token):
-        raise ValueError("API token must be the 64-character hexadecimal value printed by the board over USB serial")
+        raise ValueError("API token must be the 64-character hexadecimal value from explicit USB enrollment")
     return token.lower()
 
 

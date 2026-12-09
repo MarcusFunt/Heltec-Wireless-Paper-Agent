@@ -35,7 +35,9 @@ class WifiPortalTests(unittest.TestCase):
         self.assertNotIn("Serial.printf(\"Wi-Fi password", self.source)
 
     def test_setup_routes_require_a_client_on_the_provisioning_ap(self):
-        gate = self.source[self.source.index("bool fromSetupAccessPoint()"):self.source.index("bool safeWifiText")]
+        gate = self.source[
+            self.source.index("bool fromSetupAccessPoint()"):self.source.index("bool safeWifiText(const String& value) {")
+        ]
         self.assertIn("provisioningMode", gate)
         self.assertIn("WiFi.getMode() & WIFI_AP", gate)
         self.assertIn("client.remoteIP()", gate)
@@ -54,7 +56,8 @@ class WifiPortalTests(unittest.TestCase):
         self.assertIn('apPassword=preferenceString("setup_password")', self.source)
         self.assertIn('prefs.putString("setup_password",apPassword)', self.source)
         self.assertNotIn("apPassword=apiToken.substring", self.source)
-        self.assertIn('"\\nPassword:\\n"+apPassword+"\\nhttp://192.168.4.1/"', self.source)
+        self.assertIn('password["text"] = String("Password: ") + apPassword;', self.source)
+        self.assertIn('address["text"] = "Open http://192.168.4.1";', self.source)
 
 
 if __name__ == "__main__":

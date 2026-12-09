@@ -61,8 +61,11 @@ class Device:
         body: bytes | None = None,
         content_type: str = "application/json",
         extra_headers: dict[str, str] | None = None,
+        include_authorization: bool = True,
     ):
-        headers = {"Accept": "application/json", "Authorization": f"Bearer {self.token}"}
+        headers = {"Accept": "application/json"}
+        if include_authorization:
+            headers["Authorization"] = f"Bearer {self.token}"
         if body is not None:
             headers["Content-Type"] = content_type
         if extra_headers:
@@ -88,12 +91,13 @@ class Device:
         with _registration_lock:
             if key in _registered_routes and not force:
                 return
-            body = json.dumps({"id": self.profile_id, "url": self.base_url, "token": self.token}).encode("utf-8")
+            body = json.dumps({"id": self.profile_id, "url": self.base_url}).encode("utf-8")
             code, raw = self._raw_request(
                 self.proxy_url + "/__profiles/register",
                 "POST",
                 body,
                 extra_headers={"X-Paper-Device-ID": self.profile_id},
+                include_authorization=False,
             )
             if code != 200:
                 detail = raw[:300].decode(errors="replace")

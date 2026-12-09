@@ -7,15 +7,29 @@ This package contains two parts:
 - `firmware/`: custom Wi-Fi display/API firmware, based on the MIT-licensed [Wireless Paper API](https://github.com/ra-yavuz/wireless-paper-api). It includes a browser interface, HTTP bitmap/text API, display job handling, and separate panel targets. The SX1262 is held in reset on Heltec boards; RadioLib, radio routes, and sender commands are removed. It replaces the existing board firmware when flashed; it is not Heltec factory firmware or TRMNL firmware.
 - `host/`: the local `paperctl` companion and Paper Studio. It stores tasks and notifications in SQLite, includes a layered visual editor with 94 bitmap icons and image import, creates a live monochrome preview, uploads frames, and exposes design tools through a local MCP server that returns the image preview with each edit.
 
-**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer using Linux containers with host networking enabled, and a Heltec Wireless Paper V1.1 board. The `paper12` and `tracker` environments are experimental compile targets without physical hardware verification. The `trmnl_og` target has passed a physical smoke test on one board configuration but remains experimental and is not a supported release target. The experimental TRMNL target, shared frame format, and OpenDisplay reference material are described in [Multi-display support](docs/MULTI_DISPLAY_SUPPORT.md). The host app currently depends on a Windows loopback relay and is not supported on Linux or macOS.
+**Supported release profile:** Windows 11 x64, Docker Desktop 4.34 or newer using Linux containers, and a Heltec Wireless Paper V1.1 board. Docker host networking is not required. The `paper12` and `tracker` environments are experimental compile targets without physical hardware verification. The `trmnl_og` target has passed a physical smoke test on one board configuration but remains experimental and is not a supported release target. The experimental TRMNL target, shared frame format, and OpenDisplay reference material are described in [Multi-display support](docs/MULTI_DISPLAY_SUPPORT.md). The host app currently depends on a Windows loopback relay and is not supported on Linux or macOS.
 
 ## How it works
 
 The coding agent calls a local CLI command. The command updates the computer's SQLite state, chooses the highest-priority active notification or the to-do list, renders a bitmap, and posts that bitmap to the board's HTTP API. The e-paper image remains visible without power. There is no cloud service, inbound listener on the computer, Home Assistant dependency, or always-running host daemon.
 
-The V1.1 environment is selected by default (`PAPER_REVISION=11`). On first boot the firmware creates a random 256-bit API token and a separate random 80-bit setup access point password, stores both on the board, and prints them to USB serial. The setup password is also shown on the e-ink display when provisioning mode is active.
+The V1.1 environment is selected by default (`PAPER_REVISION=11`). On first boot the firmware creates a random 256-bit API token and a separate random 80-bit setup access point password, stores both on the board, and does not print either credential to USB serial. The setup password is shown on the e-ink display when provisioning mode is active.
 
-## One-time board setup
+## Guided firmware setup and updates
+
+After installing the host application, open Paper Studio and choose **Firmware setup & updates**. The browser wizard builds the selected Heltec or TRMNL firmware, checks a connected USB board, collects Wi-Fi details, and asks whether to create a strong per-board OTA key or use a password you choose. The firmware write begins only after the wizard shows the detected board and asks for confirmation.
+
+The wizard stores Wi-Fi credentials, OTA keys/passwords, and board API tokens in a Windows DPAPI CurrentUser Vault under `%APPDATA%\Heltec Paper Agent`. These credentials survive host application updates and are never saved in browser storage or returned by the Studio API. A user-chosen OTA password must be at least 15 characters; the host derives its board key with PBKDF2-HMAC-SHA-256 and a random 16-byte per-board salt.
+
+The Heltec is selected on COM7 when detected. The wizard validates the ESP32-S3 identity, flash capacity, firmware/model report, and USB device instance before writing. It writes the listed bootloader, partition table, application, and 8 KiB OTA selection initialization image; it does not erase the full flash or write NVS. A power loss during the first USB setup can require reconnecting USB and running a fresh probe.
+
+Once Wi-Fi is configured, Studio checks firmware read-only when it opens and when you switch displays. A board behind the host version shows an update prompt; OTA starts only after you confirm. If a board reports a newer firmware revision, the host leaves it unchanged and says the host application needs an update. TRMNL builds are available, but its USB flash and OTA remain pending until the board is connected and you confirm the exact target.
+
+The Windows Firmware Job Broker, DPAPI Vault, and Device Relay are separate loopback processes. Builder, USB, and OTA workers run only when a wizard job requests them. CLI and MCP can select/check a display and perform normal screen operations, but cannot start firmware writes.
+
+## Manual USB recovery setup
+
+Use the Studio wizard for normal setup. The manual PlatformIO path below is for recovery or development; after flashing, return to **Firmware setup & updates** to enroll the board and store credentials. Current firmware does not print the API token at boot.
 
 The board needs one USB flash to install the custom Wi-Fi firmware. The package does not include Wi-Fi credentials or a prebuilt binary.
 
@@ -36,17 +50,11 @@ The board needs one USB flash to install the custom Wi-Fi firmware. The package 
    .\.venv\Scripts\pio.exe run -e paper -t upload --upload-port COM3
    ```
 
-4. After upload, read the API token and setup access point password from USB serial:
+4. After upload, connect the board to COM7 and run the wizard's read-only identity probe. The confirmed USB setup exchange stages and rotates the API token without printing it during normal startup. If Wi-Fi has not been configured, use the displayed setup access point to connect to the board.
 
-   ```powershell
-   .\.venv\Scripts\pio.exe device monitor --port COM3 --baud 115200
-   ```
+   The e-ink display shows the setup network name, password, and URL. The ESP32 stores Wi-Fi and OTA settings in Preferences NVS, then restarts and tries to join that network. If it cannot connect at startup, the setup access point opens again. Wi-Fi credentials are not logged or returned by the API.
 
-   Store the API token privately; it grants control of the board. The access point password is also printed there. Press Ctrl+C to leave the monitor.
-
-5. If no Wi-Fi network is saved, join the board's `WirelessPaper-<suffix>` access point and open `http://192.168.4.1/`. The e-ink display shows the setup network name, its password, and the URL. The small setup page scans nearby networks and accepts the selected network's password. The ESP32 stores the Wi-Fi SSID and password in Preferences NVS, then restarts and tries to join that network. If there is no saved network, or it cannot connect at startup, the setup access point opens again. The Wi-Fi password is not logged or returned by the API.
-
-6. On a successful connection, read the board's IP from USB serial or find it in the router's connected-device list. The firmware also provides `http://wireless-paper-<suffix>.local/` on networks that support mDNS. Reserve a DHCP address if you want the agent's saved URL to stay stable.
+5. On a successful connection, enter the board's IP in the wizard or find it in the router's connected-device list. The firmware also provides `http://wireless-paper-<suffix>.local/` on networks that support mDNS. Reserve a DHCP address if you want the saved profile URL to stay stable.
 
 The API requires a bearer token. The setup access point also requires its WPA2 password. API traffic still uses HTTP, so use a trusted Wi-Fi network and do not forward the board's port to the internet. Additional hardware and firmware setup details are in [`firmware/README.md`](firmware/README.md).
 
@@ -54,11 +62,13 @@ The API requires a bearer token. The setup access point also requires its WPA2 p
 
 On Windows, extract the archive and double-click `Install.cmd`. It installs Docker Desktop through winget if needed, copies the host app under `%LOCALAPPDATA%\Programs\Heltec Paper Agent`, builds and starts Paper Studio in Docker, chooses available loopback ports, creates Start Menu shortcuts, and writes an MCP client configuration example. Windows may ask for permission while installing Docker Desktop.
 
-Docker Desktop 4.34 or newer must have host networking enabled in **Settings > Resources > Network**. Paper Studio and the Windows relay both bind to `127.0.0.1`. The relay accepts registered display profiles and forwards only the board's `/api/status` and `/api/frame` endpoints; it keeps profile addresses in memory, drops tokens after checking them, and does not open a LAN listener.
+Docker host networking is not needed. Paper Studio is published on a Windows loopback port and the container reaches host services through `host.docker.internal`. The Windows relay itself still binds only to `127.0.0.1`; it accepts registered display profiles and forwards only the board's `/api/status` and `/api/frame` endpoints, keeps profile addresses in memory, and drops tokens after checking them.
+
+Each Studio instance records its version, build ID, and port in a per-user registry. Starting the same build shows a Close notice with the existing port. Starting older code while newer code is running shows an error with the newer port. Newer code safely closes a registered older instance before starting.
 
 Paper Studio opens at `http://127.0.0.1:PORT/`. App configuration, design files, and SQLite data persist in the named Docker volume `heltec-wireless-paper-agent-data`. The tray-free relay starts when Paper Studio, `paperctl.cmd`, or the MCP server starts; `stop-paper-agent.cmd` stops the Studio container and relay.
 
-To register displays, open **Manage displays** in Paper Studio or use `paperctl.cmd device add --name "TRMNL desk" --url http://BOARD-IP`; the CLI prompts for the USB-serial API token without echoing it. Use `paperctl.cmd device list` to see profile IDs, `paperctl.cmd device status ID` to check one, and `paperctl.cmd device use ID` to choose the default. `configure-board.ps1 -Url http://BOARD-IP` remains available to configure or update the default profile. This release does not support a Linux or macOS host: the Docker Compose setup relies on Docker Desktop host networking and the Windows loopback relay.
+To register an already enrolled display, open **Manage displays** in Paper Studio or use `paperctl.cmd device add --name "TRMNL desk" --url http://BOARD-IP`; the CLI prompts for its API token through hidden input. Use `paperctl.cmd device list` to see profile IDs, `paperctl.cmd device status ID` to check one, and `paperctl.cmd device use ID` to choose the default. `configure-board.ps1 -Url http://BOARD-IP` remains available to configure or update a default profile. This release does not support a Linux or macOS host because the companion services use the Windows DPAPI credential Vault and loopback relay.
 
 ## Visual screen design
 

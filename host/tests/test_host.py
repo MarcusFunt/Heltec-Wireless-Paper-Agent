@@ -15,7 +15,7 @@ import urllib.request
 import unittest
 from unittest.mock import patch
 
-from paper_agent import config, design, mcp_server, store, studio
+from paper_agent import config, design, mcp_server, store, studio, vault_client
 from paper_agent.cli import _parser, main as cli_main, run
 from paper_agent.device import Device, DeviceError, DeviceOfflineError
 from paper_agent.design import default_design, render_design, resize_design
@@ -27,6 +27,7 @@ from paper_agent.store import Store
 @contextmanager
 def temporary_env(**values):
     previous = {key: os.environ.get(key) for key in values}
+    previous_vault = vault_client.set_client_for_testing(MemoryCredentialVault())
     for key, value in values.items():
         if value is None:
             os.environ.pop(key, None)
@@ -40,6 +41,71 @@ def temporary_env(**values):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        vault_client.set_client_for_testing(previous_vault)
+
+
+class MemoryCredentialVault:
+    def __init__(self):
+        self.values = {}
+        self.aliases = {}
+
+    def _owner(self, profile_id):
+        seen = set()
+        while profile_id in self.aliases and profile_id not in seen:
+            seen.add(profile_id)
+            profile_id = self.aliases[profile_id]
+        return profile_id
+
+    def get_secret(self, profile_id, kind):
+        key = (self._owner(profile_id), kind)
+        if key not in self.values:
+            raise vault_client.VaultSecretNotFound("Credential is not stored in the test vault.")
+        return self.values[key]
+
+    def put_secret(self, profile_id, kind, value):
+        self.values[(self._owner(profile_id), kind)] = value
+
+    def rekey_profile(self, old_profile_id, new_profile_id):
+        old_owner = self._owner(old_profile_id)
+        new_owner = self._owner(new_profile_id)
+        if old_owner == new_owner:
+            return
+        for key, value in list(self.values.items()):
+            if key[0] != old_owner:
+                continue
+            replacement = (new_owner, key[1])
+            if replacement in self.values and self.values[replacement] != value:
+                raise RuntimeError("Conflicting test Vault values")
+            self.values[replacement] = value
+            del self.values[key]
+        for alias, owner in list(self.aliases.items()):
+            if owner == old_owner:
+                self.aliases[alias] = new_owner
+        self.aliases[old_profile_id] = new_owner
+
+    def delete_profile(self, profile_id):
+        owner = self._owner(profile_id)
+        self.values = {key: value for key, value in self.values.items() if key[0] not in {profile_id, owner}}
+        self.aliases = {
+            alias: target for alias, target in self.aliases.items()
+            if alias != profile_id and target not in {profile_id, owner}
+        }
+
+    def health(self):
+        return {"ready": True}
+
+
+def studio_headers(server, *, write=False, extra=None):
+    headers = {
+        "Origin": f"http://127.0.0.1:{server.server_port}",
+        "Sec-Fetch-Site": "same-origin",
+        "X-Studio-Token": server.studio_token,
+    }
+    if write:
+        headers["X-Studio-CSRF"] = server.issue_page_csrf()
+    if extra:
+        headers.update(extra)
+    return headers
 
 
 class ConfigTests(unittest.TestCase):
@@ -50,9 +116,10 @@ class ConfigTests(unittest.TestCase):
         ):
             path = config.save_settings("http://192.168.1.50/", "AB" * 32)
             saved = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["version"], 2)
+            self.assertEqual(saved["version"], 3)
             self.assertEqual(saved["devices"][0]["url"], "http://192.168.1.50")
-            self.assertEqual(saved["devices"][0]["api_token"], "ab" * 32)
+            self.assertNotIn("api_token", saved["devices"][0])
+            self.assertEqual(config.api_token(saved["devices"][0]["id"]), "ab" * 32)
             if os.name != "nt":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
@@ -64,7 +131,7 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(token=token), self.assertRaises(ValueError):
                 config.validate_token(token)
 
-    def test_legacy_config_migrates_to_a_redacted_profile_and_keeps_a_backup(self):
+    def test_legacy_config_migrates_secrets_and_leaves_no_plaintext_backup(self):
         legacy = {"board_url": "http://192.168.1.50", "api_token": "ab" * 32}
         with tempfile.TemporaryDirectory() as folder, temporary_env(
             PAPER_AGENT_CONFIG_DIR=folder,
@@ -76,17 +143,50 @@ class ConfigTests(unittest.TestCase):
 
             profiles = config.list_profiles()
             migrated = json.loads(path.read_text(encoding="utf-8"))
-            backups = list(Path(folder).glob("config.json.backup.*"))
-
             self.assertEqual(len(profiles), 1)
             self.assertEqual(profiles[0]["name"], "Current display")
             self.assertEqual(profiles[0]["url"], legacy["board_url"])
             self.assertNotIn("api_token", profiles[0])
-            self.assertEqual(config.get_profile(profiles[0]["id"])["api_token"], legacy["api_token"])
-            self.assertEqual(migrated["version"], 2)
+            self.assertNotIn("api_token", config.get_profile(profiles[0]["id"]))
+            self.assertEqual(config.api_token(profiles[0]["id"]), legacy["api_token"])
+            self.assertEqual(migrated["version"], 3)
             self.assertEqual(migrated["devices"][0]["id"], profiles[0]["id"])
-            self.assertEqual(len(backups), 1)
-            self.assertEqual(json.loads(backups[0].read_text(encoding="utf-8")), legacy)
+            self.assertNotIn(legacy["api_token"], path.read_text(encoding="utf-8"))
+            for candidate in Path(folder).rglob("*"):
+                if candidate.is_file():
+                    self.assertNotIn(legacy["api_token"], candidate.read_text(encoding="utf-8", errors="ignore"))
+
+    def test_multi_profile_legacy_config_moves_each_token_to_the_vault(self):
+        tokens = {"heltec-panel": "ab" * 32, "trmnl-panel": "cd" * 32}
+        legacy = {
+            "version": 2,
+            "devices": [
+                {"id": device_id, "name": name, "url": url, "api_token": token}
+                for (device_id, token), (name, url) in zip(
+                    tokens.items(),
+                    (("Heltec", "http://192.168.1.50"), ("TRMNL", "http://192.168.1.51")),
+                )
+            ],
+            "active_device_id": "heltec-panel",
+            "default_device_id": "trmnl-panel",
+        }
+        with tempfile.TemporaryDirectory() as folder, temporary_env(
+            PAPER_AGENT_CONFIG_DIR=folder,
+            PAPER_AGENT_URL=None,
+            PAPER_AGENT_TOKEN=None,
+        ):
+            path = Path(folder) / "config.json"
+            path.write_text(json.dumps(legacy), encoding="utf-8")
+            profiles = config.list_profiles()
+            self.assertEqual({profile["id"] for profile in profiles}, set(tokens))
+            self.assertEqual(config.current_profile_id(), "heltec-panel")
+            self.assertEqual(config.default_profile_id(), "trmnl-panel")
+            for device_id, token in tokens.items():
+                self.assertEqual(config.api_token(device_id), token)
+                self.assertNotIn("api_token", config.get_profile(device_id))
+            migrated = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(migrated["version"], 3)
+            self.assertNotIn("api_token", path.read_text(encoding="utf-8"))
 
     def test_profiles_keep_status_and_default_selection_without_exposing_tokens(self):
         with tempfile.TemporaryDirectory() as folder, temporary_env(
@@ -97,10 +197,17 @@ class ConfigTests(unittest.TestCase):
             heltec = config.add_profile("Heltec", "http://192.168.1.50", "ab" * 32)
             trmnl = config.add_profile("TRMNL", "http://192.168.1.51", "cd" * 32)
             config.update_profile_status(trmnl["id"], {
+                "device_id": "001122334455",
                 "width": 800,
                 "height": 480,
                 "board_model": "TRMNL 7.5 OG",
+                "model_slug": "trmnl_og",
+                "hardware_revision": "og",
                 "firmware": "0.3.3",
+                "firmware_revision": "1.5.0",
+                "ota_protocol": 1,
+                "layout_id": "paper-8mb-dual-v1",
+                "app_capacity": 0x330000,
             })
             config.set_default_profile(trmnl["id"])
             config.select_profile(heltec["id"])
@@ -112,9 +219,72 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(public["active_device_id"], heltec["id"])
             self.assertEqual((trmnl_public["width"], trmnl_public["height"]), (800, 480))
             self.assertEqual(trmnl_public["model"], "TRMNL 7.5 OG")
+            self.assertEqual(trmnl_public["board_identity"], "001122334455")
+            self.assertEqual(trmnl_public["model_slug"], "trmnl_og")
+            self.assertEqual(trmnl_public["hardware_revision"], "og")
+            self.assertEqual(trmnl_public["firmware_revision"], "1.5.0")
+            self.assertEqual(trmnl_public["ota_protocol"], 1)
+            self.assertEqual(trmnl_public["layout_id"], "paper-8mb-dual-v1")
+            self.assertEqual(trmnl_public["app_capacity"], 0x330000)
             self.assertEqual(trmnl_public["firmware"], "0.3.3")
             self.assertNotIn("api_token", json.dumps(public))
-            self.assertEqual(config.get_profile(trmnl["id"])["api_token"], "cd" * 32)
+            self.assertNotIn("api_token", config.get_profile(trmnl["id"]))
+            self.assertEqual(config.api_token(trmnl["id"]), "cd" * 32)
+
+    def test_usb_enrollment_binds_profile_to_unique_efuse_identity(self):
+        with tempfile.TemporaryDirectory() as folder, temporary_env(
+            PAPER_AGENT_CONFIG_DIR=folder,
+            PAPER_AGENT_URL=None,
+            PAPER_AGENT_TOKEN=None,
+        ):
+            heltec = config.add_profile("Heltec", "http://192.168.1.50", "ab" * 32)
+            trmnl = config.add_profile("TRMNL", "http://192.168.1.51", "cd" * 32)
+            identity = "a1b2c3d4e5f6"
+
+            bound = config.bind_board_identity(heltec["id"], identity)
+
+            self.assertEqual(bound["board_identity"], identity)
+            self.assertEqual(config.get_profile(heltec["id"])["board_identity"], identity)
+            self.assertEqual(config.credential_owner_id(heltec["id"]), identity)
+            self.assertEqual(config.api_token(heltec["id"]), "ab" * 32)
+            self.assertNotIn("api_token", json.dumps(config.public_settings()))
+            with self.assertRaises(ValueError):
+                config.bind_board_identity(heltec["id"], "001122334455")
+            with self.assertRaises(ValueError):
+                config.bind_board_identity(trmnl["id"], identity)
+            with self.assertRaises(ValueError):
+                config.bind_board_identity(trmnl["id"], "not-a-mac")
+
+    def test_legacy_migration_resumes_after_each_checkpoint_without_plaintext_files(self):
+        checkpoints = ("journal_created", "backup_verified", "credentials_verified", "metadata_written", "plaintext_removed")
+        for checkpoint in checkpoints:
+            with self.subTest(checkpoint=checkpoint), tempfile.TemporaryDirectory() as folder, temporary_env(
+                PAPER_AGENT_CONFIG_DIR=folder,
+                PAPER_AGENT_URL=None,
+                PAPER_AGENT_TOKEN=None,
+            ):
+                token = "ab" * 32
+                config_file = Path(folder) / "config.json"
+                config_file.write_text(json.dumps({"board_url": "http://192.168.1.50", "api_token": token}), encoding="utf-8")
+                interrupted = False
+
+                def stop_at_checkpoint(current):
+                    nonlocal interrupted
+                    if current == checkpoint and not interrupted:
+                        interrupted = True
+                        raise RuntimeError("simulated migration interruption")
+
+                with patch.object(config, "_migration_hook", stop_at_checkpoint, create=True):
+                    with self.assertRaises(RuntimeError):
+                        config.public_settings()
+                with patch.object(config, "_migration_hook", None, create=True):
+                    profiles = config.list_profiles()
+                    self.assertEqual(len(profiles), 1)
+                    self.assertEqual(config.api_token(profiles[0]["id"]), token)
+                self.assertNotIn(token, config_file.read_text(encoding="utf-8"))
+                for candidate in Path(folder).rglob("*"):
+                    if candidate.is_file():
+                        self.assertNotIn(token, candidate.read_text(encoding="utf-8", errors="ignore"))
 
 
 class StoreTests(unittest.TestCase):
@@ -373,7 +543,7 @@ class DeviceTests(unittest.TestCase):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
-                self.__class__.registrations.append((self.path, self.headers.get("X-Paper-Device-ID"), payload))
+                self.__class__.registrations.append((self.path, self.headers.get("X-Paper-Device-ID"), payload, self.headers.get("Authorization")))
                 self._send({"registered": True, "width": 800, "height": 480})
 
             def do_GET(self):
@@ -392,7 +562,8 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual((status["width"], status["height"]), (800, 480))
             self.assertEqual(RelayHandler.registrations[0][0], "/__profiles/register")
             self.assertEqual(RelayHandler.registrations[0][1], "trmnl-panel")
-            self.assertEqual(RelayHandler.registrations[0][2], {"id": "trmnl-panel", "url": self.base_url, "token": "a" * 64})
+            self.assertEqual(RelayHandler.registrations[0][2], {"id": "trmnl-panel", "url": self.base_url})
+            self.assertIsNone(RelayHandler.registrations[0][3])
             self.assertEqual(RelayHandler.routed_ids, [("/api/status", "trmnl-panel", "Bearer " + "a" * 64)])
         finally:
             relay.shutdown()
@@ -438,6 +609,39 @@ class DeviceTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "the Windows loopback relay runs only on Windows")
 class RelayTests(unittest.TestCase):
     def test_registered_device_routes_are_limited_to_board_endpoints(self):
+        class RedirectSinkHandler(BaseHTTPRequestHandler):
+            requests = []
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.__class__.requests.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        sink = ThreadingHTTPServer(("127.0.0.1", 0), RedirectSinkHandler)
+        sink_thread = threading.Thread(target=sink.serve_forever, daemon=True)
+        sink_thread.start()
+
+        class RedirectBoardHandler(BaseHTTPRequestHandler):
+            requests = []
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.__class__.requests.append((self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{sink.server_port}/captured")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        redirect_board = ThreadingHTTPServer(("127.0.0.1", 0), RedirectBoardHandler)
+        redirect_thread = threading.Thread(target=redirect_board.serve_forever, daemon=True)
+        redirect_thread.start()
+
         class BoardHandler(BaseHTTPRequestHandler):
             requests = []
 
@@ -500,8 +704,8 @@ class RelayTests(unittest.TestCase):
                 else:
                     self.fail("Relay did not become ready")
 
-                registration = json.dumps({"id": "heltec-test", "url": f"http://127.0.0.1:{board.server_port}", "token": "a" * 64}).encode()
-                request = urllib.request.Request(relay_url + "/__profiles/register", data=registration, headers={"Content-Type": "application/json", "X-Paper-Device-ID": "heltec-test", "Authorization": "Bearer " + "a" * 64}, method="POST")
+                registration = json.dumps({"id": "heltec-test", "url": f"http://127.0.0.1:{board.server_port}"}).encode()
+                request = urllib.request.Request(relay_url + "/__profiles/register", data=registration, headers={"Content-Type": "application/json", "X-Paper-Device-ID": "heltec-test"}, method="POST")
                 with urllib.request.urlopen(request, timeout=3) as response:
                     result = json.loads(response.read())
                     self.assertTrue(result["registered"])
@@ -510,6 +714,17 @@ class RelayTests(unittest.TestCase):
                 with urllib.request.urlopen(request, timeout=3) as response:
                     status = json.loads(response.read())
                     self.assertEqual((status["width"], status["height"]), (250, 122))
+
+                redirect_registration = json.dumps({"id": "redirect-test", "url": f"http://127.0.0.1:{redirect_board.server_port}"}).encode()
+                request = urllib.request.Request(relay_url + "/__profiles/register", data=redirect_registration, headers={"Content-Type": "application/json", "X-Paper-Device-ID": "redirect-test"}, method="POST")
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    self.assertTrue(json.loads(response.read())["registered"])
+                request = urllib.request.Request(relay_url + "/api/status", headers={"X-Paper-Device-ID": "redirect-test", "Authorization": "Bearer " + "a" * 64})
+                with self.assertRaises(urllib.error.HTTPError) as redirect_result:
+                    urllib.request.urlopen(request, timeout=3)
+                self.assertIn(redirect_result.exception.code, (302, 502))
+                self.assertEqual(RedirectBoardHandler.requests, [("/api/status", "Bearer " + "a" * 64)])
+                self.assertEqual(RedirectSinkHandler.requests, [])
 
                 for path, headers in (
                     ("/api/admin", {"X-Paper-Device-ID": "heltec-test", "Authorization": "Bearer " + "a" * 64}),
@@ -524,7 +739,7 @@ class RelayTests(unittest.TestCase):
                             self.assertIn(exc.code, (400, 404))
                         else:
                             self.fail(f"Relay unexpectedly allowed {path}")
-                self.assertEqual(BoardHandler.requests, [("/api/status", "Bearer " + "a" * 64), ("/api/status", "Bearer " + "a" * 64)])
+                self.assertEqual(BoardHandler.requests, [("/api/status", "Bearer " + "a" * 64)])
             finally:
                 try:
                     urllib.request.urlopen(urllib.request.Request(relay_url + "/__stop", data=b"{}", method="POST"), timeout=1).read()
@@ -538,9 +753,89 @@ class RelayTests(unittest.TestCase):
                 board.shutdown()
                 board.server_close()
                 board_thread.join(timeout=3)
+                redirect_board.shutdown()
+                redirect_board.server_close()
+                redirect_thread.join(timeout=3)
+                sink.shutdown()
+                sink.server_close()
+                sink_thread.join(timeout=3)
 
 
 class StudioTests(unittest.TestCase):
+    def test_completed_usb_firmware_job_updates_offline_profile_metadata(self):
+        with tempfile.TemporaryDirectory() as folder, temporary_env(
+            PAPER_AGENT_DATA_DIR=folder + "/data",
+            PAPER_AGENT_CONFIG_DIR=folder + "/config",
+            XDG_DATA_HOME=folder + "/data",
+            XDG_CONFIG_HOME=folder + "/config",
+            PAPER_AGENT_URL=None,
+            PAPER_AGENT_TOKEN=None,
+        ):
+            profile = config.add_profile("Current display", "http://127.0.0.1:1", "ab" * 32)
+            config.update_profile_status(profile["id"], {
+                "width": 800,
+                "height": 480,
+                "board_model": "TRMNL 7.5 OG (XIAO ESP32-S3 Plus)",
+                "firmware": "1.4.0",
+                "firmware_revision": "1.4.0",
+            })
+            job = {
+                "job_id": "usb-job",
+                "operation": "provision_usb",
+                "target": "trmnl_og",
+                "profile_id": profile["id"],
+                "status": "completed",
+                "result": {
+                    "status": "completed",
+                    "code": "usb_provision_completed",
+                    "target": "trmnl_og",
+                    "profile_id": profile["id"],
+                    "artifact_id": "c" * 64,
+                    "board_identity": "b" * 12,
+                    "firmware_revision": "1.6.2",
+                    "message": "USB setup completed.",
+                },
+            }
+            manifest = {
+                "target": "trmnl_og",
+                "model": "TRMNL 7.5 OG (XIAO ESP32-S3 Plus)",
+                "hardware_revision": "og",
+                "firmware_version": "1.6.2",
+                "layout_id": "paper-8mb-dual-v1",
+                "app_capacity": 0x330000,
+            }
+
+            class Broker:
+                def get(self, _job_id):
+                    return job
+
+            server = studio.StudioServer(("127.0.0.1", 0), "studio-test-token")
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch.object(studio, "get_job_broker", return_value=Broker()), patch.object(studio, "ArtifactStore") as artifacts:
+                    artifacts.return_value.verify.return_value = manifest
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", "/api/studio/firmware/jobs/usb-job", headers=studio_headers(server))
+                    response = connection.getresponse()
+                    payload = json.loads(response.read())
+                    connection.close()
+
+                updated = config.get_profile(profile["id"])
+                self.assertEqual(response.status, 200)
+                self.assertEqual(payload["result"]["firmware_revision"], "1.6.2")
+                self.assertEqual(updated["board_identity"], "b" * 12)
+                self.assertEqual(updated["model_slug"], "trmnl_og")
+                self.assertEqual(updated["hardware_revision"], "og")
+                self.assertEqual(updated["firmware_revision"], "1.6.2")
+                self.assertEqual((updated["width"], updated["height"]), (800, 480))
+                self.assertFalse(updated["last_connection_result"]["connected"])
+                self.assertEqual(config.api_token(profile["id"]), "ab" * 32)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
     def test_device_management_api_redacts_tokens_and_keeps_offline_profile_selectable(self):
         with tempfile.TemporaryDirectory() as folder, temporary_env(
             PAPER_AGENT_DATA_DIR=folder + "/data",
@@ -557,7 +852,7 @@ class StudioTests(unittest.TestCase):
                 connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
                 token = "ab" * 32
                 body = json.dumps({"name": "TRMNL desk", "url": "http://127.0.0.1:1", "token": token}).encode()
-                connection.request("POST", "/api/studio/devices", body=body, headers={"Content-Type": "application/json", "X-Studio-Token": "studio-test-token"})
+                connection.request("POST", "/api/studio/devices", body=body, headers=studio_headers(server, write=True, extra={"Content-Type": "application/json"}))
                 response = connection.getresponse()
                 added = json.loads(response.read())
                 self.assertEqual(response.status, 201)
@@ -565,14 +860,14 @@ class StudioTests(unittest.TestCase):
                 self.assertNotIn(token, json.dumps(added))
                 device_id = added["profile"]["id"]
 
-                connection.request("POST", f"/api/studio/devices/{device_id}/select", body=b"{}", headers={"Content-Type": "application/json", "X-Studio-Token": "studio-test-token"})
+                connection.request("POST", f"/api/studio/devices/{device_id}/select", body=b"{}", headers=studio_headers(server, write=True, extra={"Content-Type": "application/json"}))
                 selected_response = connection.getresponse()
                 selected = json.loads(selected_response.read())
                 self.assertEqual(selected_response.status, 200)
                 self.assertEqual(selected["profile"]["id"], device_id)
                 self.assertFalse(selected["design_exists"])
 
-                connection.request("GET", "/api/studio/devices")
+                connection.request("GET", "/api/studio/devices", headers=studio_headers(server))
                 list_response = connection.getresponse()
                 listing = json.loads(list_response.read())
                 self.assertEqual(list_response.status, 200)
@@ -607,10 +902,10 @@ class StudioTests(unittest.TestCase):
             thread.start()
             try:
                 connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
-                connection.request("GET", f"/api/studio/design?device_id={trmnl['id']}")
+                connection.request("GET", f"/api/studio/design?device_id={trmnl['id']}", headers=studio_headers(server))
                 large_response = connection.getresponse()
                 large_payload = json.loads(large_response.read())
-                connection.request("GET", f"/api/studio/design?device_id={heltec['id']}")
+                connection.request("GET", f"/api/studio/design?device_id={heltec['id']}", headers=studio_headers(server))
                 small_response = connection.getresponse()
                 small_payload = json.loads(small_response.read())
                 self.assertEqual((large_payload["design"]["width"], large_payload["design"]["height"]), (800, 480))
@@ -648,7 +943,7 @@ class StudioTests(unittest.TestCase):
                 thread.start()
                 try:
                     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
-                    connection.request("GET", "/api/studio/design")
+                    connection.request("GET", "/api/studio/design", headers=studio_headers(server))
                     design_response = connection.getresponse()
                     design = json.loads(design_response.read())["design"]
                     self.assertEqual((design["width"], design["height"]), (250, 122))
@@ -658,10 +953,7 @@ class StudioTests(unittest.TestCase):
                         "POST",
                         "/api/studio/upload",
                         body=body,
-                        headers={
-                            "Content-Type": "application/json",
-                            "X-Studio-Token": "studio-test-token",
-                        },
+                        headers=studio_headers(server, write=True, extra={"Content-Type": "application/json"}),
                     )
                     response = connection.getresponse()
                     payload = json.loads(response.read())
@@ -728,7 +1020,7 @@ class StudioTests(unittest.TestCase):
                     "POST",
                     f"/api/studio/upload?device_id={device_id}",
                     body=body,
-                    headers={"Content-Type": "application/json", "X-Studio-Token": "studio-test-token"},
+                    headers=studio_headers(server, write=True, extra={"Content-Type": "application/json"}),
                 )
                 response = connection.getresponse()
                 payload = json.loads(response.read())

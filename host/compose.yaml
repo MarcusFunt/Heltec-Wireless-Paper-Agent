@@ -6,24 +6,51 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["paperstudio", "--host", "127.0.0.1", "--port", "${PAPER_STUDIO_PORT:-8765}", "--no-browser"]
-    network_mode: host
+    command: ["paperstudio", "--host", "0.0.0.0", "--port", "${PAPER_STUDIO_PORT:-18769}", "--no-browser"]
+    ports:
+      - "127.0.0.1:${PAPER_STUDIO_PORT:-18769}:${PAPER_STUDIO_PORT:-18769}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       PAPER_AGENT_DOCKER: "1"
       PAPER_AGENT_CONFIG_DIR: /data/config
       PAPER_AGENT_DATA_DIR: /data/data
-      PAPER_STUDIO_PORT: "${PAPER_STUDIO_PORT:-8765}"
-      PAPER_AGENT_DEVICE_PROXY: "http://127.0.0.1:${PAPER_AGENT_PROXY_PORT:-19001}"
+      PAPER_STUDIO_PORT: "${PAPER_STUDIO_PORT:-18769}"
+      PAPER_AGENT_DEVICE_PROXY: "http://host.docker.internal:${PAPER_AGENT_PROXY_PORT:-19001}"
+      PAPER_AGENT_VAULT_URL: "http://host.docker.internal:${PAPER_AGENT_VAULT_PORT:-19002}"
+      PAPER_AGENT_VAULT_CAPABILITY_FILE: /run/heltec/vault.capability
+      PAPER_AGENT_JOB_BROKER_URL: "http://host.docker.internal:${PAPER_AGENT_JOB_BROKER_PORT:-19003}"
+      PAPER_AGENT_JOB_BROKER_CAPABILITY_FILE: /run/heltec/job-broker.capability
+      PAPER_AGENT_STUDIO_INSTANCE_DIR: /run/heltec/studio-instances
+      PAPER_AGENT_STUDIO_INSTANCE_HOST: host.docker.internal
+      PAPER_AGENT_STUDIO_REGISTER: "1"
+      PAPER_AGENT_SOURCE_REVISION: "${PAPER_AGENT_SOURCE_REVISION:-}"
+      PAPER_AGENT_ARTIFACT_DIR: /firmware/artifacts
     volumes:
       - paper_agent_data:/data
-    restart: unless-stopped
+      - type: bind
+        source: ${APPDATA}/Heltec Paper Agent/vault.capability
+        target: /run/heltec/vault.capability
+        read_only: true
+      - type: bind
+        source: "${APPDATA}/Heltec Paper Agent/job-broker.capability"
+        target: /run/heltec/job-broker.capability
+        read_only: true
+      - type: bind
+        source: "${PAPER_AGENT_FIRMWARE_HOME}/artifacts"
+        target: /firmware/artifacts
+        read_only: true
+      - type: bind
+        source: "${LOCALAPPDATA}/paper-agent/studio-instances"
+        target: /run/heltec/studio-instances
+    restart: "no"
     init: true
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PAPER_STUDIO_PORT', '8765') + '/api/studio/revision', timeout=3).read()"
+        - "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PAPER_STUDIO_PORT', '18769') + '/__health', timeout=3).read()"
       interval: 10s
       timeout: 5s
       retries: 5
@@ -33,25 +60,41 @@ services:
     image: heltec-paper-agent:0.3.3
     profiles: ["tools"]
     entrypoint: ["paperctl"]
-    network_mode: host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
+      PAPER_AGENT_DOCKER: "1"
       PAPER_AGENT_CONFIG_DIR: /data/config
       PAPER_AGENT_DATA_DIR: /data/data
-      PAPER_AGENT_DEVICE_PROXY: "http://127.0.0.1:${PAPER_AGENT_PROXY_PORT:-19001}"
+      PAPER_AGENT_DEVICE_PROXY: "http://host.docker.internal:${PAPER_AGENT_PROXY_PORT:-19001}"
+      PAPER_AGENT_VAULT_URL: "http://host.docker.internal:${PAPER_AGENT_VAULT_PORT:-19002}"
+      PAPER_AGENT_VAULT_CAPABILITY_FILE: /run/heltec/vault.capability
     volumes:
       - paper_agent_data:/data
+      - type: bind
+        source: ${APPDATA}/Heltec Paper Agent/vault.capability
+        target: /run/heltec/vault.capability
+        read_only: true
 
   mcp:
     image: heltec-paper-agent:0.3.3
     profiles: ["mcp"]
     entrypoint: ["paper-agent-mcp"]
-    network_mode: host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
+      PAPER_AGENT_DOCKER: "1"
       PAPER_AGENT_CONFIG_DIR: /data/config
       PAPER_AGENT_DATA_DIR: /data/data
-      PAPER_AGENT_DEVICE_PROXY: "http://127.0.0.1:${PAPER_AGENT_PROXY_PORT:-19001}"
+      PAPER_AGENT_DEVICE_PROXY: "http://host.docker.internal:${PAPER_AGENT_PROXY_PORT:-19001}"
+      PAPER_AGENT_VAULT_URL: "http://host.docker.internal:${PAPER_AGENT_VAULT_PORT:-19002}"
+      PAPER_AGENT_VAULT_CAPABILITY_FILE: /run/heltec/vault.capability
     volumes:
       - paper_agent_data:/data
+      - type: bind
+        source: ${APPDATA}/Heltec Paper Agent/vault.capability
+        target: /run/heltec/vault.capability
+        read_only: true
 
 volumes:
   paper_agent_data:

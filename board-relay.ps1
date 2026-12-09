@@ -18,6 +18,7 @@ $listener.Prefixes.Add("http://127.0.0.1:$Port/")
 Add-Type -AssemblyName System.Net.Http
 $handler = [Net.Http.HttpClientHandler]::new()
 $handler.UseProxy = $false
+$handler.AllowAutoRedirect = $false
 $client = [Net.Http.HttpClient]::new($handler)
 $client.Timeout = [TimeSpan]::FromSeconds(15)
 $profiles = @{}
@@ -143,39 +144,15 @@ function Register-Profile {
     try {
         $raw = Read-RequestBody $Context 8192
         $registration = [Text.Encoding]::UTF8.GetString($raw) | ConvertFrom-Json
-        if ($registration.id -ne $ProfileId -or [string]::IsNullOrWhiteSpace($registration.url) -or $registration.token -notmatch '^[0-9a-fA-F]{64}$') {
-            Write-JsonResponse $Context 400 @{ code = 'invalid_profile'; error = 'Profile ID, board URL, and 64-character token are required' }
+        if ($registration.id -ne $ProfileId -or [string]::IsNullOrWhiteSpace($registration.url) -or ($registration.PSObject.Properties.Name -contains 'token')) {
+            Write-JsonResponse $Context 400 @{ code = 'invalid_profile'; error = 'Profile registration requires only an ID and board URL' }
             return
         }
         $baseUrl = Get-ValidatedBoardUrl ([string]$registration.url)
-        $probe = Invoke-BoardRequest -BaseUrl $baseUrl -Path '/api/status' -Method 'GET' -Authorization ('Bearer ' + [string]$registration.token)
-        if ($probe.StatusCode -eq 401 -or $probe.StatusCode -eq 403) {
-            Write-JsonResponse $Context 401 @{ code = 'invalid_credentials'; error = 'Board rejected this profile token' }
-            return
-        }
-        if ($probe.StatusCode -ne 200) {
-            Write-JsonResponse $Context 502 @{ code = 'relay_failure'; error = 'Relay could not verify the selected board profile' }
-            return
-        }
-        $status = [Text.Encoding]::UTF8.GetString($probe.Body) | ConvertFrom-Json
-        $width = [int]$status.width
-        $height = [int]$status.height
-        $frameBytes = [int]$status.frame_bytes
-        if ($width -lt 1 -or $width -gt 800 -or $height -lt 1 -or $height -gt 480 -or $frameBytes -ne ([math]::Ceiling($width / 8.0) * $height)) {
-            Write-JsonResponse $Context 502 @{ code = 'relay_failure'; error = 'Board returned invalid display dimensions' }
-            return
-        }
-        # Only the URL is retained. The API token is used for this probe and is discarded.
+        # Registration stores only a validated URL. Authenticated status/frame
+        # requests are forwarded separately and the bearer token is never retained.
         $profiles[$ProfileId] = $baseUrl
-        Write-JsonResponse $Context 200 @{
-            registered = $true
-            id = $ProfileId
-            width = $width
-            height = $height
-            frame_bytes = $frameBytes
-            model = if ($status.board_model) { $status.board_model } elseif ($status.model) { $status.model } else { $status.device }
-            firmware = $status.firmware
-        }
+        Write-JsonResponse $Context 200 @{ registered = $true; id = $ProfileId }
     }
     catch {
         Write-JsonResponse $Context 400 @{ code = 'invalid_profile'; error = 'Board profile registration failed validation' }

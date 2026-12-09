@@ -20,12 +20,12 @@ if (Test-Path $envFile) {
 Set-Content -Path $envFile -Value $lines.ToArray() -Encoding ascii
 
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-& $powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'ensure-board-relay.ps1')
+& $powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'ensure-paper-agent-services.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Could not start the local board relay.' }
 
 $composeFile = Join-Path $PSScriptRoot 'host\compose.yaml'
 $projectDirectory = Join-Path $PSScriptRoot 'host'
-$secureToken = Read-Host 'Board API token from USB serial (input is hidden)' -AsSecureString
+$secureToken = Read-Host 'Board API token from explicit PAPER-USB/1 enrollment (input is hidden)' -AsSecureString
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
 try {
     $env:PAPER_AGENT_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)

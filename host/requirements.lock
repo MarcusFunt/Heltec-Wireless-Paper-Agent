@@ -2,6 +2,8 @@
 # Refresh deliberately, then rebuild and exercise the host application before release.
 Pillow==13.0.0
 mcp==1.30.0
+esptool==4.7.0
+pyserial==3.5
 anyio==4.16.0
 httpx-sse==0.4.3
 httpx==0.29.0
@@ -30,3 +32,10 @@ cryptography==51.0.0
 click==8.5.1
 cffi==2.1.1
 pycparser==3.12
+bitstring==4.2.3
+bitarray==2.9.2
+ecdsa==0.19.0
+intelhex==2.3.0
+PyYAML==6.0.1
+reedsolo==1.7.0
+six==1.16.0

@@ -104,7 +104,7 @@ def _public_target(profile: dict, status: dict | None = None) -> dict[str, Any]:
 
 
 def _device(profile: dict) -> Device:
-    return Device(profile["url"], profile["api_token"], profile["id"])
+    return Device(profile["url"], config.api_token(profile["id"]), profile["id"])
 
 
 def _sync(store: Store, device_id: str | None = None, frame: bytes | None = None, dry_run: bool = False, status: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -179,7 +179,7 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
         if args.device_command == "status":
             return _status(args.device_id)
         if args.device_command == "add":
-            token = os.environ.get("PAPER_AGENT_TOKEN") or getpass.getpass("Board API token from USB serial (input is hidden): ")
+            token = os.environ.get("PAPER_AGENT_TOKEN") or getpass.getpass("Board API token from explicit USB enrollment (input is hidden): ")
             profile = config.add_profile(args.name, args.url, token)
             result, code = _status(profile["id"])
             result["added"] = True
@@ -188,8 +188,8 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "init":
         token = os.environ.get("PAPER_AGENT_TOKEN")
         if not token:
-            token = getpass.getpass("Board API token (from the board's USB serial output): ")
-            confirmation = getpass.getpass("Confirm API token: ")
+            token = getpass.getpass("Board API token from explicit USB enrollment (input is hidden): ")
+            confirmation = getpass.getpass("Confirm API token (input is hidden): ")
             if token != confirmation:
                 raise ValueError("The API tokens do not match")
         config.save_settings(config.validate_url(args.url), token)
